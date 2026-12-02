@@ -1,0 +1,105 @@
+# Unit tests: fixed input rows in, one asserted output row out. Nothing in this
+# file touches the warehouse data.
+#
+# Every other test in this project reads the real tables, so each one can only
+# ever say "the data we happen to hold is acceptable". That is the wrong tool
+# for a formula. A circular mean is correct or incorrect as arithmetic, and the
+# only way to show it is to choose the inputs - which real data never lets you
+# do. These are the three notebook spot checks from a14, converted from cells
+# that printed a number into assertions that fail.
+#
+# The model must already exist in the warehouse when these run: dbt reads the
+# column types of each input from the relation it stands in for.
+
+unit_tests:
+  # ---------------------------------------------------------------------------
+  # The one that matters. A plain avg() would pass every other test in the
+  # project: the range test accepts 180, not_null accepts 180, and no real hour
+  # announces that its average is wrong. Only chosen inputs can tell.
+  # ---------------------------------------------------------------------------
+  - name: the_mean_of_350_and_10_degrees_is_north_not_south
+    model: weather_germany_hourly
+    description: >
+      Two stations either side of due north. The circular mean is 0 degrees,
+      north, which is where the wind is actually coming from. The arithmetic
+      mean of 350 and 10 is 180, due south - the exact opposite, and a number
+      that would pass the 0-to-360 range test without complaint.
+    given:
+      - input: ref('weather_station_hourly')
+        rows:
+          - {hour_start_utc: "2026-11-01 12:00:00", station_id: "00433", wind_direction_deg: 350.0}
+          - {hour_start_utc: "2026-11-01 12:00:00", station_id: "01420", wind_direction_deg: 10.0}
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 12:00:00", wind_direction_deg_avg: 0.0}
+
+  # A second case so the first cannot pass by accident. 0 is a special answer:
+  # it is what mod() returns for a negative result near zero, so a broken
+  # implementation could land on it by luck. 10 cannot be reached by luck, and
+  # the arithmetic mean here is 190 - again almost due south.
+  - name: the_mean_of_350_and_30_degrees_is_ten_not_one_hundred_and_ninety
+    model: weather_germany_hourly
+    description: >
+      The same crossing of north, asymmetrically. Circular mean 10, arithmetic
+      mean 190. Asserting an exact float is safe here only because the +360
+      before the mod moves the value into a range whose representable spacing is
+      wider than the rounding error atan2 leaves behind.
+    given:
+      - input: ref('weather_station_hourly')
+        rows:
+          - {hour_start_utc: "2026-11-01 12:00:00", station_id: "00433", wind_direction_deg: 350.0}
+          - {hour_start_utc: "2026-11-01 12:00:00", station_id: "01420", wind_direction_deg: 30.0}
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 12:00:00", wind_direction_deg_avg: 10.0}
+
+  # ---------------------------------------------------------------------------
+  # The imputation. Two kinds of missing sunshine that must not be conflated.
+  # ---------------------------------------------------------------------------
+  - name: missing_sunshine_is_a_known_zero_at_night_and_stays_a_gap_by_day
+    model: weather_station_hourly
+    description: >
+      Three hours, no sunshine published for any of them, three different right
+      answers. DWD did not publish sunshine for the night hours before August
+      2026, so a night zero is knowledge rather than a guess; a daytime hole is
+      a genuine gap and must stay null. The middle hour has no bronze row at all
+      and still appears, which is the hourly spine doing its job: "we looked and
+      there was nothing" is a different fact from "we never looked".
+    given:
+      - input: ref('station_lookup')
+        rows:
+          - {station_id: "00433", station_name: Test station, state: Testland}
+      - input: source('bronze', 'dwd_raw')
+        # DWD labels an observation with the hour it ENDS, so each timestamp
+        # here is one hour later than the hour_start_utc it produces.
+        rows:
+          # -> hour_start 00:00 UTC, a night hour. Wind arrived, sunshine did not.
+          - {station_id: "00433", timestamp_utc: "2026-11-01 01:00:00", parameter: wind_speed_ms, value: 5.0}
+          # -> hour_start 02:00 UTC, a day hour. Same shape, opposite answer.
+          - {station_id: "00433", timestamp_utc: "2026-11-01 03:00:00", parameter: wind_speed_ms, value: 6.0}
+        # hour_start 01:00 is deliberately absent from bronze. The spine spans
+        # 00:00 to 02:00, so it is created here as a null row.
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 00:00:00", sunshine_minutes: 0.0,  sun_is_imputed: true}
+        - {hour_start_utc: "2026-11-01 01:00:00", sunshine_minutes: 0.0,  sun_is_imputed: true}
+        - {hour_start_utc: "2026-11-01 02:00:00", sunshine_minutes: null, sun_is_imputed: false}
+
+  - name: a_published_sunshine_value_is_never_marked_imputed
+    model: weather_station_hourly
+    description: >
+      The other half of the flag. A measured zero at night would be
+      indistinguishable from an imputed one if sun_is_imputed were derived from
+      the value instead of from the absence of a row, so the value asserted here
+      is 0.0 on a night hour - the case where the two definitions disagree.
+    given:
+      - input: ref('station_lookup')
+        rows:
+          - {station_id: "00433", station_name: Test station, state: Testland}
+      - input: source('bronze', 'dwd_raw')
+        rows:
+          # -> hour_start 00:00 UTC, a night hour, with a real measured zero.
+          - {station_id: "00433", timestamp_utc: "2026-11-01 01:00:00", parameter: sunshine_minutes, value: 0.0}
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 00:00:00", sunshine_minutes: 0.0, sun_is_imputed: false}

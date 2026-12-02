@@ -8,8 +8,8 @@
 
 **Status:** in development. Ingestion, silver and gold are built and running on Databricks
 over an `energy` catalog — see [`docs/data-dictionary.md`](docs/data-dictionary.md) for every
-table and column. Orchestration, data tests and the dashboard are next; no results are
-published yet.
+table and column. Data quality is tested in dbt: 37 data tests plus 6 unit tests on the
+formulas. Orchestration and the dashboard are next; no results are published yet.
 
 ---
 
@@ -61,7 +61,7 @@ never estimates.
 | Data freshness (source → dashboard) | — |
 | Rows per run / total rows | — |
 | Pipeline runtime | — |
-| Tests (unit / integration / data) | — |
+| Tests (unit / integration / data) | 128 / 1 / 43 |
 | Monthly cost | — |
 
 ## Key decisions
@@ -134,10 +134,24 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
 
 ## Testing
 
-- `uv run python -m pytest` — unit tests, no network; external APIs are mocked with respx
+- `uv run python -m pytest` — Python unit tests, no network; external APIs are mocked with respx
 - `uv run python -m pytest --run-integration` — also runs tests against the live APIs
-- Data-quality tests (dbt) are the next step; the gold models carry the completeness flags
-  they will assert on
+- `dbt test` — 43 tests against the warehouse, in three kinds:
+  - **37 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
+    nine assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
+    every series named in the seed has realised data, that silver keeps the newest bronze hour,
+    that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, and that each
+    day holds exactly one row per series per hour.
+  - **3 freshness tests**, one per source, shaped differently because the sources are: gold at
+    most 2 h behind the newest hour bronze holds, tomorrow's prices present after 13:00 Berlin,
+    the newest weather observation under 48 h old. The two that compare against the wall clock
+    warn rather than fail until the loads are on a schedule; `clock_freshness_severity` in
+    `dbt_project.yml` is the one word that changes that.
+  - **6 unit tests** on fixed input rows, in `dbt/models/*/unit_tests.yml`. These are the only
+    tests that can judge a formula, because they choose the inputs. The wind direction mean of
+    350° and 10° must be 0° and not the arithmetic 180°; missing sunshine must be a known
+    zero at night and stay a gap by day; an hour missing one generation series must be flagged
+    incomplete rather than reporting a confident, too-low total.
 
 ## Limitations and next steps
 

@@ -1,0 +1,69 @@
+# Unit tests for the gold fact table. See dbt/models/silver/unit_tests.yml for
+# why these exist alongside the tests that read the real tables.
+#
+# Both tests mock series_lookup with a three-series lookup rather than loading
+# the real thirteen-series seed. That is the point of them: if anyone ever
+# replaces the counts derived from the seed with the literals 6 and 5, these
+# tests fail, because here the right answers are 2 and 1.
+
+unit_tests:
+  - name: the_mix_is_complete_only_when_every_named_series_arrived
+    model: hourly_market
+    description: >
+      Two hours that are indistinguishable in every column a chart would plot.
+      In the second one SMARD published the row for wind_onshore but not yet the
+      value, so sum() skips it and renewable_mwh comes back as 100 - clean,
+      confident and a third of the truth. Nothing in the arithmetic can notice.
+      mix_is_complete is the only column that separates the two hours, which is
+      why the headline model filters on it rather than on a null check.
+
+      The weather input is empty on purpose. An inner join to weather would
+      return no rows at all here and the test would fail, so this also pins the
+      left join the a16 note argues for: 241 real hours have a price and a mix
+      but no wind speed, and has_weather names them instead of dropping them.
+    given:
+      - input: ref('series_lookup')
+        rows:
+          - {filter_id: 1225, series_name: wind_offshore, series_group: renewable,    unit: MWh}
+          - {filter_id: 4067, series_name: wind_onshore,  series_group: renewable,    unit: MWh}
+          - {filter_id: 1223, series_name: lignite,       series_group: conventional, unit: MWh}
+      - input: ref('power_hourly')
+        rows:
+          # 10:00 - everything the lookup names arrived.
+          - {hour_start_utc: "2026-11-01 10:00:00", filter_id: 1225, series_name: wind_offshore, series_group: renewable,    value: 100.0}
+          - {hour_start_utc: "2026-11-01 10:00:00", filter_id: 4067, series_name: wind_onshore,  series_group: renewable,    value: 200.0}
+          - {hour_start_utc: "2026-11-01 10:00:00", filter_id: 1223, series_name: lignite,       series_group: conventional, value: 300.0}
+          # 11:00 - the row is there, the value is not.
+          - {hour_start_utc: "2026-11-01 11:00:00", filter_id: 1225, series_name: wind_offshore, series_group: renewable,    value: 100.0}
+          - {hour_start_utc: "2026-11-01 11:00:00", filter_id: 4067, series_name: wind_onshore,  series_group: renewable,    value: null}
+          - {hour_start_utc: "2026-11-01 11:00:00", filter_id: 1223, series_name: lignite,       series_group: conventional, value: 300.0}
+      - input: ref('weather_germany_hourly')
+        rows: []
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 10:00:00", renewable_mwh: 300.0, renewable_series_realised: 2, conventional_series_realised: 1, mix_is_complete: true,  has_weather: false}
+        - {hour_start_utc: "2026-11-01 11:00:00", renewable_mwh: 100.0, renewable_series_realised: 1, conventional_series_realised: 1, mix_is_complete: false, has_weather: false}
+
+  - name: a_zero_generation_hour_gives_a_null_share_rather_than_ending_the_run
+    model: hourly_market
+    description: >
+      No real German hour has zero total generation, which is exactly why this
+      branch needs a test: it will never be exercised by the data, and the first
+      time it is, a plain division would stop the run. try_divide returns null
+      instead. The shares are null here while generation_mwh is a genuine 0.0,
+      so the difference between "nothing was generated" and "we cannot say what
+      the share was" survives into the table.
+    given:
+      - input: ref('series_lookup')
+        rows:
+          - {filter_id: 1226, series_name: hydro,   series_group: renewable,    unit: MWh}
+          - {filter_id: 1223, series_name: lignite, series_group: conventional, unit: MWh}
+      - input: ref('power_hourly')
+        rows:
+          - {hour_start_utc: "2026-11-01 03:00:00", filter_id: 1226, series_name: hydro,   series_group: renewable,    value: 0.0}
+          - {hour_start_utc: "2026-11-01 03:00:00", filter_id: 1223, series_name: lignite, series_group: conventional, value: 0.0}
+      - input: ref('weather_germany_hourly')
+        rows: []
+    expect:
+      rows:
+        - {hour_start_utc: "2026-11-01 03:00:00", generation_mwh: 0.0, renewable_share: null, wind_solar_share: null, mix_is_complete: true}
