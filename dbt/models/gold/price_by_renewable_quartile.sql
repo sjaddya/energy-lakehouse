@@ -17,9 +17,26 @@ WITH
 -- always the full span asked for; a stale window is a19's alarm to raise, with
 -- its own explicit check. The price of that choice is that the bounds have to be
 -- published, which is why they are columns below.
+-- The anchor is the newest day with a COMPLETE MIX, not the newest day the
+-- table holds. Those are different, and a18 is what revealed it: SMARD pads the
+-- current week with rows whose value is not published yet, so max(date_berlin)
+-- finds the newest ROW rather than the newest DATA. After the first scheduled
+-- load, bronze ran to 2026-12-06 while generation stopped on 2026-12-02, and the
+-- window silently gained four empty days at one end and lost four real ones at
+-- the other. a16's rule - anchor on the data, never on current_date - was right;
+-- max(date_berlin) was not an implementation of it.
+--
+-- The cost of this anchor is that it can move backwards if a generation series
+-- stops publishing, which would describe an older period while looking healthy.
+-- That is covered rather than ignored: every_named_series_has_realised_data and
+-- power_is_not_behind_the_newest_published_hour both fail on it, and the bounds
+-- below are published columns, so the slide is visible rather than silent.
 bounds AS (
-    SELECT max(date_berlin)                                           AS window_end_berlin,
-           date_sub(max(date_berlin), {{ var('headline_days') - 1 }}) AS window_start_berlin
+    SELECT max(CASE WHEN mix_is_complete THEN date_berlin END) AS window_end_berlin,
+           date_sub(
+               max(CASE WHEN mix_is_complete THEN date_berlin END),
+               {{ var('headline_days') - 1 }}
+           )                                                   AS window_start_berlin
     FROM {{ ref('hourly_market') }}
 ),
 
