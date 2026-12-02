@@ -69,3 +69,27 @@ vars:
   # The window the two seven-day supporting views describe. Same anchor,
   # same reason, different claim.
   recent_days: 7
+
+  # --- freshness thresholds, from section 5 of the problem statement ---
+  # How far gold may lag the newest hour bronze holds. A full rebuild makes them
+  # equal; the tolerance is for a run that starts while a bronze merge commits.
+  max_power_lag_hours: 2
+  # How old the newest weather observation may be. DWD rewrites one file per
+  # station per day and runs about a day and a half behind, so anything under
+  # roughly 40 would fail routinely on a healthy pipeline.
+  max_weather_age_hours: 48
+
+  # Severity for the two freshness tests that compare against the wall clock.
+  #
+  # Section 5 says a failing test must fail the run, and that is what these will
+  # do - from a18. Today the pipeline is run by hand, so the newest hour in the
+  # warehouse is as old as the last time somebody ran a notebook, and both tests
+  # would be red permanently through no fault of the pipeline. A suite that is
+  # red on arrival teaches one thing only, which is to stop reading it.
+  #
+  # So they warn until a18 puts the loads on a schedule, at which point this
+  # becomes `error` and the thresholds above start meaning something. The third
+  # freshness test is not listed here on purpose: it measures gold against
+  # bronze rather than against the clock, so it is assertable today and runs at
+  # the default error severity.
+  clock_freshness_severity: warn

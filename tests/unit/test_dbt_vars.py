@@ -28,7 +28,13 @@ DBT_PROJECT = Path(__file__).resolve().parents[2] / "dbt" / "dbt_project.yml"
 MIRRORED_IN_PYTHON = {"night_hours_utc", "min_stations"}
 
 # Variables only SQL reads. Listing them is the decision being recorded.
-SQL_ONLY = {"headline_days", "recent_days"}
+SQL_ONLY = {
+    "headline_days",
+    "recent_days",
+    "max_power_lag_hours",
+    "max_weather_age_hours",
+    "clock_freshness_severity",
+}
 
 
 def dbt_vars() -> dict[str, Any]:
@@ -74,3 +80,18 @@ def test_the_recent_window_fits_inside_the_headline_window() -> None:
     # never saw.
     assert isinstance(dbt_vars()["recent_days"], int)
     assert 1 <= dbt_vars()["recent_days"] <= dbt_vars()["headline_days"]
+
+
+def test_the_freshness_thresholds_are_positive_whole_hours() -> None:
+    for name in ("max_power_lag_hours", "max_weather_age_hours"):
+        value = dbt_vars()[name]
+        assert isinstance(value, int), name
+        assert value >= 1, name
+
+
+def test_the_clock_freshness_severity_is_one_dbt_accepts() -> None:
+    # It is a variable so that a18 can turn both wall-clock freshness tests into
+    # run-stopping failures with one edit. A typo here would not fail parsing: dbt
+    # would quietly treat an unknown severity as its default, and the two tests
+    # would start erroring months before the pipeline is scheduled to pass them.
+    assert dbt_vars()["clock_freshness_severity"] in {"warn", "error"}
