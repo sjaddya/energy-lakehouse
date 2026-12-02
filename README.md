@@ -138,7 +138,7 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
 - `uv run python -m pytest --run-integration` — also runs tests against the live APIs
 - `dbt test` — 45 tests against the warehouse, in three kinds:
   - **39 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
-    eleven assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
+    thirteen assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
     every series named in the seed has realised data, that silver keeps the newest bronze hour,
     that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, that each day
     holds exactly one row per series per hour, that every DWD row lands in silver exactly one
