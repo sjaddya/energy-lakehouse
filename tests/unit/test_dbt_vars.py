@@ -31,6 +31,7 @@ MIRRORED_IN_PYTHON = {"night_hours_utc", "min_stations"}
 SQL_ONLY = {
     "headline_days",
     "recent_days",
+    "min_station_coverage",
     "max_power_lag_hours",
     "max_weather_age_hours",
     "clock_freshness_severity",
@@ -95,3 +96,15 @@ def test_the_clock_freshness_severity_is_one_dbt_accepts() -> None:
     # would quietly treat an unknown severity as its default, and the two tests
     # would start erroring months before the pipeline is scheduled to pass them.
     assert dbt_vars()["clock_freshness_severity"] in {"warn", "error"}
+
+
+def test_the_station_coverage_threshold_is_a_share_not_a_count() -> None:
+    # 0.90 means "ninety per cent of the window's hours". Written as 90 it would
+    # still be valid YAML, would still parse as a number, and would make the test
+    # compare a ratio of at most 1.0 against 90 - so every station would fail on
+    # every run. The upper bound is exclusive because a threshold of exactly 1.0
+    # would demand a perfect station and has never been true of any of the eight.
+    coverage = dbt_vars()["min_station_coverage"]
+    assert isinstance(coverage, float)
+    one_dead_station_of_eight = 7 / 8
+    assert one_dead_station_of_eight < coverage < 1.0

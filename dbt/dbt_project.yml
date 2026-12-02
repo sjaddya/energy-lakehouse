@@ -74,6 +74,14 @@ vars:
   # How far gold may lag the newest hour bronze holds. A full rebuild makes them
   # equal; the tolerance is for a run that starts while a bronze merge commits.
   max_power_lag_hours: 2
+  # The share of the window's hours a single weather station must have published
+  # before the national average may still be called an eight-station average. The
+  # hourly spine means a dead station keeps producing rows, so this is the only
+  # thing that notices one going quiet. Measured on wind speed, which is never
+  # imputed. One dead station out of eight is 0.875, and the worst real station
+  # sits at 0.9732, so 0.90 separates the two without sitting on either.
+  min_station_coverage: 0.90
+
   # How old the newest weather observation may be. DWD rewrites one file per
   # station per day and runs about a day and a half behind, so anything under
   # roughly 40 would fail routinely on a healthy pipeline.

@@ -8,7 +8,7 @@
 
 **Status:** in development. Ingestion, silver and gold are built and running on Databricks
 over an `energy` catalog — see [`docs/data-dictionary.md`](docs/data-dictionary.md) for every
-table and column. Data quality is tested in dbt: 37 data tests plus 6 unit tests on the
+table and column. Data quality is tested in dbt: 39 data tests plus 6 unit tests on the
 formulas. Orchestration and the dashboard are next; no results are published yet.
 
 ---
@@ -61,7 +61,7 @@ never estimates.
 | Data freshness (source → dashboard) | — |
 | Rows per run / total rows | — |
 | Pipeline runtime | — |
-| Tests (unit / integration / data) | 128 / 1 / 43 |
+| Tests (unit / integration / data) | 129 / 1 / 45 |
 | Monthly cost | — |
 
 ## Key decisions
@@ -136,12 +136,13 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
 
 - `uv run python -m pytest` — Python unit tests, no network; external APIs are mocked with respx
 - `uv run python -m pytest --run-integration` — also runs tests against the live APIs
-- `dbt test` — 43 tests against the warehouse, in three kinds:
-  - **37 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
-    nine assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
+- `dbt test` — 45 tests against the warehouse, in three kinds:
+  - **39 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
+    eleven assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
     every series named in the seed has realised data, that silver keeps the newest bronze hour,
-    that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, and that each
-    day holds exactly one row per series per hour.
+    that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, that each day
+    holds exactly one row per series per hour, that every DWD row lands in silver exactly one
+    hour earlier carrying the same value, and that no weather station has gone quiet.
   - **3 freshness tests**, one per source, shaped differently because the sources are: gold at
     most 2 h behind the newest hour bronze holds, tomorrow's prices present after 13:00 Berlin,
     the newest weather observation under 48 h old. The two that compare against the wall clock
