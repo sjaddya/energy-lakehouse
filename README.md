@@ -52,17 +52,18 @@ Source research, every filter ID proved against the published CSVs, and every tr
 
 ## Results
 
-Not measured yet — the pipeline is not built. These are filled with real numbers at v1,
-never estimates.
+Measured, not estimated. The dashboard row stays empty until the dashboard exists; the rest
+are read off the scheduled pipeline as it runs.
 
 | Measure | Value |
 |---|---|
-| Headline: price difference, top vs bottom quartile | — |
-| Data freshness (source → dashboard) | — |
-| Rows per run / total rows | — |
-| Pipeline runtime | — |
-| Tests (unit / integration / data) | 129 / 1 / 45 |
-| Monthly cost | — |
+| Headline: price difference, top vs bottom quartile | **−€154.14/MWh** (€95.38 vs €249.52), 90 days to 02.12.2026 |
+| Hours behind that number | 2,130 of the 2,161 in the window, both published as columns |
+| Data freshness (source → gold) | SMARD under 1 h 25 min; DWD 18 h measured against a 48 h threshold |
+| Rows per run / total rows | 8,736 per weekly SMARD chunk; 181,285 power + 306,230 weather |
+| Pipeline runtime | 230 s hourly (load 128 s + dbt 102 s); 145 s weather |
+| Tests (unit / integration / data) | 129 / 1 / 46 |
+| Monthly cost | €0 on Databricks Free Edition — about 1.7 h of serverless compute per day |
 
 ## Key decisions
 
@@ -137,22 +138,58 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
 - `uv run python -m pytest` — Python unit tests, no network; external APIs are mocked with respx
 - `uv run python -m pytest --run-integration` — also runs tests against the live APIs
 - `dbt test` — 45 tests against the warehouse, in three kinds:
-  - **39 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
-    thirteen assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
+  - **40 data tests** on the real tables: grain and uniqueness, not-nulls, value ranges, and
+    fourteen assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
     every series named in the seed has realised data, that silver keeps the newest bronze hour,
     that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, that each day
     holds exactly one row per series per hour, that every DWD row lands in silver exactly one
-    hour earlier carrying the same value, and that no weather station has gone quiet.
+    hour earlier carrying the same value, that no weather station has gone quiet, and that the
+    headline window ends on a day the headline can actually describe.
   - **3 freshness tests**, one per source, shaped differently because the sources are: gold at
     most 2 h behind the newest hour bronze holds, tomorrow's prices present after 13:00 Berlin,
-    the newest weather observation under 48 h old. The two that compare against the wall clock
-    warn rather than fail until the loads are on a schedule; `clock_freshness_severity` in
-    `dbt_project.yml` is the one word that changes that.
+    the newest weather observation under 48 h old. All three fail the run. The two that compare
+    against the wall clock warned rather than failed until the loads were scheduled, and the one
+    word that changed it is `clock_freshness_severity` in `dbt_project.yml`.
   - **6 unit tests** on fixed input rows, in `dbt/models/*/unit_tests.yml`. These are the only
     tests that can judge a formula, because they choose the inputs. The wind direction mean of
     350° and 10° must be 0° and not the arithmetic 180°; missing sunshine must be a known
     zero at night and stay a gap by day; an hour missing one generation series must be flagged
     incomplete rather than reporting a confident, too-low total.
+
+## Orchestration
+
+Two Lakeflow jobs, both serverless, both reading this repository through a Databricks Git
+folder. Separate jobs rather than one, because the two sources publish on different clocks and
+a weather download has no business holding up a price load.
+
+| Job | Schedule (Europe/Berlin) | Tasks | Why that cadence |
+|---|---|---|---|
+| `energy-lakehouse hourly` | `0 20 * * * ?` — every hour at :20 | `bronze_smard` → `dbt_build` | SMARD publishes realised generation about an hour late, so :20 clears the delay with margin |
+| `energy-lakehouse weather` | `0 40 2,8,14,20 * * ?` — every 6 h at :40 | `bronze_dwd` | DWD's newest observation measures 18 h old, so 18 + 6 = 24 h against a 48 h threshold |
+
+Four choices worth naming:
+
+- **The load and the dbt build are tasks in one job, not two jobs.** `max_power_lag_hours: 2`
+  measures gold against bronze, so it constrains job *composition* rather than cadence: split
+  them and the test fails whenever the two drift apart. The clock-based weather test is the
+  mirror image — it constrains cadence and says nothing about composition.
+- **Retries are per-task and asymmetric**: twice with a five-minute gap for the notebooks,
+  because an HTTP fetch fails transiently, and once for dbt, because a failing test is a
+  verdict rather than a flake and retrying it only delays the alert.
+- **The schedules do not overlap.** The weather job starts at :40 and finishes in ~145 s, well
+  clear of the hourly load at :20. Delta would give consistent reads either way, but a dbt run
+  that began mid-load would measure freshness against the pre-load snapshot and report an age
+  that was true a minute ago.
+- **A late run is skipped, not stacked.** `max_concurrent_runs: 1` with the queue disabled, so
+  an hour that overruns is simply missed; the next hour re-fetches it, because `DAYS_BACK`
+  only bounds a first empty load and later runs follow the high-water mark.
+
+No token is involved in a scheduled run. The dbt task names a warehouse and lets Databricks
+generate the profile, so the three environment variables in `profiles.yml` — which exist for
+local runs — are never read in the job.
+
+The one operational trap: a Git-folder job runs the **last-pulled** state of the folder, not
+the branch head. Pushing to `main` changes nothing in Databricks until the folder is pulled.
 
 ## Limitations and next steps
 

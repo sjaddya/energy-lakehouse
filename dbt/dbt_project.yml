@@ -89,15 +89,25 @@ vars:
 
   # Severity for the two freshness tests that compare against the wall clock.
   #
-  # Section 5 says a failing test must fail the run, and that is what these will
-  # do - from a18. Today the pipeline is run by hand, so the newest hour in the
-  # warehouse is as old as the last time somebody ran a notebook, and both tests
-  # would be red permanently through no fault of the pipeline. A suite that is
-  # red on arrival teaches one thing only, which is to stop reading it.
+  # Section 5 says a failing test must fail the run. These two warned until a18,
+  # because while the pipeline was run by hand the newest hour in the warehouse
+  # was only as old as the last time somebody opened a notebook, and both tests
+  # would have been red permanently through no fault of the pipeline. A suite
+  # that is red on arrival teaches one thing only, which is to stop reading it.
   #
-  # So they warn until a18 puts the loads on a schedule, at which point this
-  # becomes `error` and the thresholds above start meaning something. The third
-  # freshness test is not listed here on purpose: it measures gold against
-  # bronze rather than against the clock, so it is assertable today and runs at
-  # the default error severity.
-  clock_freshness_severity: warn
+  # a18 put both loads on a schedule, so this is now `error` and the thresholds
+  # above mean something. The flip is backed by measurement rather than by the
+  # schedule merely existing: one real run of each job brought tomorrow's prices
+  # in and the newest weather observation to 18 h old against a 48 h threshold,
+  # so both tests passed on real data before the severity changed. Neither
+  # warning was ever about the test - both were about nobody running the loader.
+  #
+  # What this costs: a freshness failure now fails the job and sends the alert,
+  # including when the cause is upstream. That is the intended trade. A stale
+  # headline that nobody is told about is worse than an email about a SMARD
+  # outage, and the dbt task retries once before it gives up.
+  #
+  # The third freshness test is not listed here on purpose: it measures gold
+  # against bronze rather than against the clock, so it was assertable from the
+  # start and has always run at the default error severity.
+  clock_freshness_severity: error
