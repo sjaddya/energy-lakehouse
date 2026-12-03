@@ -27,7 +27,7 @@ Hourly wind and sunshine observations from eight DWD stations: one row per stati
 | 4 | `value` | `double` | The observation. The DWD missing marker -999 is converted to null when the file is parsed. |
 | 5 | `quality` | `int` | DWD quality level (QN) reported for the measurement. |
 | 6 | `source_file` | `string` | Path of the DWD archive this row was read from. |
-| 7 | `load_id` | `string` | UUID of the notebook run that wrote this row. |
+| 7 | `load_id` | `string` | UUID of the most recent run that **touched** this row, not the run that brought it. The loaders merge with `UPDATE SET *`, so a matched row has its `load_id` overwritten every time it is rewritten; grouping by it describes the newest load only. Which run first brought a row is recorded nowhere - see `energy.monitoring.pipeline_runs`. |
 | 8 | `fetched_at` | `timestamp` | UTC time the run started. Freshness is measured against max(fetched_at), never against now(): the two answer different questions. |
 
 ### `energy.bronze.smard_raw`
@@ -40,7 +40,7 @@ German electricity generation, consumption and day-ahead price: one row per seri
 | 2 | `timestamp_utc` | `timestamp` | Start of the hour the value applies to, in UTC, exactly as SMARD publishes it. |
 | 3 | `value` | `double` | The published value in the unit of its series. Null where SMARD has padded the current week ahead of publication, which is why count(*) and count(value) answer different questions. |
 | 4 | `source_chunk` | `bigint` | Id of the weekly SMARD file this row came from. Used as the high-water mark so a load fetches only the weeks bronze does not already hold. |
-| 5 | `load_id` | `string` | UUID of the notebook run that wrote this row. |
+| 5 | `load_id` | `string` | UUID of the most recent run that **touched** this row, not the run that brought it. The loaders merge with `UPDATE SET *`, so a matched row has its `load_id` overwritten every time it is rewritten; grouping by it describes the newest load only. Which run first brought a row is recorded nowhere - see `energy.monitoring.pipeline_runs`. |
 | 6 | `fetched_at` | `timestamp` | UTC time the run started. Freshness is measured against max(fetched_at), never against now(): the two answer different questions. |
 
 ## `energy.silver`
@@ -62,7 +62,7 @@ One row per series and hour. The SMARD filter_id is resolved to a series name, g
 | 7 | `series_group` | `string` | One of renewable, conventional, price or load. |
 | 8 | `unit` | `string` | MWh for every series except the day-ahead price, which is EUR/MWh. |
 | 9 | `value` | `double` | The published value, carried unchanged from bronze. Null where SMARD has not published yet. |
-| 10 | `load_id` | `string` | UUID of the notebook run that wrote this row. |
+| 10 | `load_id` | `string` | UUID of the most recent run that **touched** this row, not the run that brought it. The loaders merge with `UPDATE SET *`, so a matched row has its `load_id` overwritten every time it is rewritten; grouping by it describes the newest load only. Which run first brought a row is recorded nowhere - see `energy.monitoring.pipeline_runs`. |
 | 11 | `fetched_at` | `timestamp` | UTC time the run started. Freshness is measured against max(fetched_at), never against now(): the two answer different questions. |
 
 ### `energy.silver.weather_germany_hourly`
@@ -108,6 +108,43 @@ One row per station and hour on a complete hourly spine, so a missing observatio
 
 ## `energy.gold`
 
-Business-level tables built to answer a question rather than to mirror a source. Deliberately empty until a16.
+Business-level tables built to answer a question rather than to mirror a source.
 
-_No tables yet._
+| Table | What it is |
+|---|---|
+| `hourly_market` | One row per hour joining price, the generation mix, renewable share and weather. Holds every hour and no date filter: a window is a property of a claim, not of the data. |
+| `price_by_renewable_quartile` | The headline, as four rows. Hours in the window split into quartiles by combined wind and solar output, each reporting what the price did. Publishes the window bounds it resolved to. |
+| `dashboard_hours` | A view resolving the dashboard's two date windows in one place, so the chart and the headline cannot describe different periods. |
+
+Column-level descriptions for these three live in `dbt/models/gold/schema.yml` and are written onto Unity Catalog by `persist_docs` after every run, so the warehouse and the repository cannot disagree about them. They are not duplicated here; a third copy would be a third thing to keep in step.
+
+## `energy.monitoring`
+
+Operational facts, not data. Append-only, and deliberately outside the three layers: deleting and rebuilding gold must never take the record of what the pipeline did with it. Nothing in dbt builds these - the ingestion notebooks write the run log, and dbt writes failure tables here on demand.
+
+### `energy.monitoring.pipeline_runs`
+
+One row per loader run. It exists because bronze cannot answer "what did this run bring in": the merge overwrites `load_id` on every matched row, and Delta's `numTargetRowsInserted` is structurally near zero for SMARD, because the current week is padded with null rows ahead of publication so a newly published hour arrives as an *update*. The number that matters - a value appearing where there was none - is recorded nowhere unless it is measured before the merge.
+
+| # | Column | Type | Meaning |
+|---|---|---|---|
+| 1 | `run_id` | `string` | The loader run uuid, the same value it wrote to `load_id` on the rows it merged. |
+| 2 | `source` | `string` | `smard` or `dwd`. |
+| 3 | `job_run_id` | `string` | The Databricks job run id, passed in as `{{job.run_id}}`; null for an interactive run. Joins to `system.lakeflow.job_task_run_timeline` for duration and result state, which are deliberately **not** copied here - that table already records them per task to the minute, and two records of one fact can disagree. |
+| 4 | `started_at` | `timestamp` | When the loader began, in UTC. |
+| 5 | `finished_at` | `timestamp` | When the loader finished writing, in UTC. |
+| 6 | `chunks_fetched` | `int` | Payloads fetched successfully: one per series-week for SMARD, one per station-parameter archive for DWD. |
+| 7 | `chunks_missing` | `int` | Payloads the source answered 404 for. Nonzero means the run is incomplete even though it succeeded. |
+| 8 | `rows_seen` | `bigint` | Rows parsed out of the fetched payloads, before the merge. Equals columns 9 to 12 plus 14 added together, which a data test asserts on every row. |
+| 9 | `rows_inserted` | `bigint` | Rows whose key did not exist yet. Near zero for SMARD, for the padding reason above. |
+| 10 | `values_published` | `bigint` | Rows that held null and now hold a number. **The real did-anything-happen signal**, and the one number nothing else in the platform records. |
+| 11 | `values_revised` | `bigint` | Rows whose value changed from one number to a different number. The only evidence of how often the source revises what it published, and so the only justification this project has for re-fetching at all. |
+| 12 | `rows_unchanged` | `bigint` | Rows the merge rewrote to the value they already held. |
+| 13 | `status` | `string` | `ok`, or `partial` when some payloads were missing. |
+| 14 | `values_retracted` | `bigint` | Rows that held a number and now hold null: the source withdrew something it had already published. Expected to be zero forever, and carries a `0..0` range test rather than a comment hoping somebody looks. |
+
+Each row is classified into exactly one of five kinds by a single `CASE`, so column 8 equalling the sum is a property of the code's shape rather than a coincidence. The priority order puts a withdrawal ahead of a publication: a row can lose one value while gaining another, and the withdrawal is the more alarming of the two.
+
+### `energy.monitoring.<test_name>`
+
+Created on demand by dbt when a data test fails, holding the rows that failed it. Not listed individually because they appear and disappear with the failures. A table here means a test failed at some point and the rows were kept so somebody could read them in the morning rather than re-run the test and hope the data still fails the same way.

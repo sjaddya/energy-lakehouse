@@ -34,6 +34,13 @@ models:
       # makes this the literal schema name rather than silver_gold.
       +schema: gold
 
+    # Inspections are measurements a person reads, not facts anything models on
+    # top of, so they sit with the run log rather than in gold. A view: it adds
+    # no facts and recomputes in milliseconds.
+    monitoring:
+      +schema: monitoring
+      +materialized: view
+
 seeds:
   energy_lakehouse:
     # Lookups are not a medallion layer, so they get their own schema. The
@@ -52,6 +59,27 @@ seeds:
         station_id: string
         station_name: string
         state: string
+
+# ---------------------------------------------------------------- tests
+# When a test fails, dbt prints the count and the row it chose to show. The rows
+# themselves are gone the moment the run ends, which is fine at a keyboard and
+# useless at 03:00: the failure arrives as an email, the job has moved on, and
+# the only way to see what actually failed is to re-run the test and hope the
+# data still fails the same way. Revised source data means it often does not.
+#
+# So failures are kept. They land in `monitoring` rather than beside the layers,
+# because they are operational facts like the run log and not data anybody
+# should model on top of - and because deleting and rebuilding gold must never
+# take the record of what went wrong with it.
+#
+# The cost is one table per failing test, created on demand and left behind
+# afterwards. a19 accepts that: a stale failure table is a question somebody can
+# answer by reading its name and timestamp, which is strictly better than having
+# nothing to read.
+tests:
+  energy_lakehouse:
+    +store_failures: true
+    +schema: monitoring
 
 # Two numbers the SQL needs that are decisions, not data. They are also defined
 # in src/energy_lakehouse/silver.py, which the Python ingestion uses, and

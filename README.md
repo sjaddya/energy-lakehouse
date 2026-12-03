@@ -191,6 +191,77 @@ local runs — are never read in the job.
 The one operational trap: a Git-folder job runs the **last-pulled** state of the folder, not
 the branch head. Pushing to `main` changes nothing in Databricks until the folder is pulled.
 
+## Monitoring
+
+Databricks already records, per task and to the minute, how long a run took and whether it
+failed. None of that is rebuilt here. What it cannot record is what a run *brought in*, and
+that turns out to be unobtainable from the warehouse too:
+
+- **`load_id` cannot answer it.** Both loaders merge with `WHEN MATCHED THEN UPDATE SET *`,
+  which overwrites `load_id` on every row it touches. So the column means "the run that last
+  touched this row", and grouping bronze by it describes the newest load only — and stops
+  describing even that one at the next run.
+- **Delta's `numTargetRowsInserted` cannot either.** It is structurally near zero for SMARD,
+  because SMARD pads the current week with null rows ahead of publication, so a newly
+  published hour arrives as an *update* to a row that already exists.
+
+So the one number that matters — a value appearing where there was none — is measured before
+the merge and written to an append-only log.
+
+| Where | What |
+|---|---|
+| `energy.monitoring.pipeline_runs` | one row per loader run: payloads fetched and missing, rows seen, and the five kinds each row fell into |
+| `energy.monitoring.inspections` | measurements a person reads, with no pass/fail |
+| `energy.monitoring.<test_name>` | the rows that failed a test, kept by `store_failures` so a 03:00 failure is still readable at 09:00 |
+| `system.lakeflow.job_task_run_timeline` | duration and result state — read, never copied |
+
+Each incoming row is sorted into exactly one of **inserted, retracted, published, revised,
+unchanged** by a single `CASE`, so `rows_seen` equalling their sum is a property of the code's
+shape rather than a coincidence — and a data test asserts it on every row ever logged. The
+priority order puts a withdrawal ahead of a publication, because a row can lose one value
+while gaining another and the withdrawal is the more alarming of the two.
+
+### Inspections, and why they are not tests
+
+A test is a number plus the sentence saying which values are unacceptable. Where that sentence
+cannot be written honestly, the measurement belongs somewhere a person looks at it instead.
+
+| Inspection | Value | Reads as |
+|---|---|---|
+| wind speed vs wind generation | **+0.85** | independent evidence the DWD hour shift and the weather join are right |
+| sunshine vs solar generation | **+0.86** | the stronger of the two, because a wrongly imputed daytime zero would show here |
+| wind+solar vs price | **−0.71** | the project question as one number, corroborating the quartile table from a different direction |
+| net importing **hours** | **56%** | published beside the next row on purpose |
+| net imports as share of **load** | **7%** | the first number alone reads as this one, and is wrong by a factor of eight |
+
+The first two are a long way above anything a broken join would produce, so they could become
+tests. What stops them today is that this is one 90-day window: a floor set from a single
+observation is a guess wearing a threshold's clothing. After a month of scheduled runs there
+will be a spread to set it from.
+
+### Cost and runtime
+
+Neither is in the repository, and one of them cannot be:
+
+```sql
+-- runtime and outcome, per task, current to the minute
+SELECT task_key, period_start_time, period_end_time, result_state
+FROM   system.lakeflow.job_task_run_timeline
+WHERE  job_id = <job_id>;
+
+-- spend, attributable to a job through usage_metadata
+SELECT usage_date, sku_name, usage_unit, sum(usage_quantity)
+FROM   system.billing.usage
+GROUP  BY 1, 2, 3;   -- never sum across usage_unit: it adds compute DBU to egress GB
+```
+
+`system.billing.usage` lags by hours — on the first scheduled day, three runs had completed
+with no billing rows for any of them. **It reports overspend; it cannot prevent it.** And the
+Free Edition allowance itself appears only in the account console, so the one failure that
+would stop this pipeline dead is the one failure no table and no test in this project can see.
+Queries are documented here rather than modelled, so that a clone into a workspace without
+system tables still builds.
+
 ## Limitations and next steps
 
 - Eight weather stations stand in for the whole country, and they explain roughly 64–72%
