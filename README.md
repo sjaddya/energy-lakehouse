@@ -57,12 +57,13 @@ are read off the scheduled pipeline as it runs.
 
 | Measure | Value |
 |---|---|
-| Headline: price difference, top vs bottom quartile | **−€154.14/MWh** (€95.38 vs €249.52), 90 days to 02.12.2026 |
-| Hours behind that number | 2,130 of the 2,161 in the window, both published as columns |
+| Headline: price difference, top vs bottom quartile | **−€166.03/MWh** (€97.50 vs €263.54), 90 days to 03.12.2026 |
+| Hours behind that number | 2,134 of the 2,161 in the window, both published as columns |
+| Known upstream gap | SMARD publishes no day-ahead price for 21.11.2026 — 24 rows, 24 nulls, in the live API |
 | Data freshness (source → gold) | SMARD under 1 h 25 min; DWD 18 h measured against a 48 h threshold |
 | Rows per run / total rows | 8,736 per weekly SMARD chunk; 181,285 power + 306,230 weather |
 | Pipeline runtime | 230 s hourly (load 128 s + dbt 102 s); 145 s weather |
-| Tests (unit / integration / data) | 129 / 1 / 46 |
+| Tests (unit / integration / data) | 138 / 1 / 46 |
 | Monthly cost | €0 on Databricks Free Edition — about 1.7 h of serverless compute per day |
 
 ## Key decisions
@@ -165,10 +166,22 @@ a weather download has no business holding up a price load.
 | Job | Schedule (Europe/Berlin) | Tasks | Why that cadence |
 |---|---|---|---|
 | `energy-lakehouse hourly` | `0 20 * * * ?` — every hour at :20 | `bronze_smard` → `dbt_build` | SMARD publishes realised generation about an hour late, so :20 clears the delay with margin |
-| `energy-lakehouse weather` | `0 40 2,8,14,20 * * ?` — every 6 h at :40 | `bronze_dwd` | DWD's newest observation measures 18 h old, so 18 + 6 = 24 h against a 48 h threshold |
+| `energy-lakehouse weather` | `0 40 8,20 * * ?` — twice a day at :40 | `bronze_dwd` | DWD publishes about once a day, so six-hourly spent three runs in four writing nothing — see below |
 
-Four choices worth naming:
+Five choices worth naming:
 
+- **The weather cadence was set by guesswork and corrected by measurement.** Six-hourly was
+  reasoned from a freshness threshold: DWD's newest observation is 18 h old, 18 + 6 = 24 h,
+  comfortably inside 48 h. The run log then showed what that reasoning had missed. Across a
+  full day, two of three weather runs inserted nothing at all — each read 294,160 rows and
+  wrote zero — because DWD publishes about once a day, not four times. The threshold was
+  never the binding constraint; the publication clock was. Twice daily halves the read and
+  still leaves room: 18 h of observation age plus a 12 h worst-case wait is 30 h against the
+  48 h threshold. Once daily would have cut the read further and left 42 h — six hours of
+  margin, close enough that one late DWD publication fails the build. The measurement said
+  "run less often"; the threshold said how much less. This is the first cadence in the
+  project chosen from measured behaviour rather than from a documented limit, and
+  `energy.monitoring.pipeline_runs` is the only reason the difference was visible.
 - **The load and the dbt build are tasks in one job, not two jobs.** `max_power_lag_hours: 2`
   measures gold against bronze, so it constrains job *composition* rather than cadence: split
   them and the test fails whenever the two drift apart. The clock-based weather test is the
