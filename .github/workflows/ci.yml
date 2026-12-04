@@ -32,3 +32,21 @@ jobs:
 
       - name: Unit tests
         run: uv run pytest
+
+      # The 7 dbt models, 51 data tests and 6 dbt unit tests are the half of
+      # this project CI could not see. A real `dbt build` needs a warehouse, a
+      # token and part of a daily serverless allowance, so it stays where it
+      # already runs: in the scheduled Databricks job, hourly, against live
+      # data. `parse` is the part that needs neither. It builds the manifest
+      # offline and fails on a broken `ref`, a missing macro, bad Jinja or
+      # malformed schema YAML - exit 2, measured, not assumed.
+      - name: dbt project parses
+        env:
+          # dbt loads a profile to pick an adapter; `parse` never opens a
+          # connection. These are deliberately invalid so that a step which
+          # one day *did* connect would fail here rather than quietly reach a
+          # real warehouse from CI.
+          DATABRICKS_HOST: example.cloud.databricks.com
+          DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/none
+          DATABRICKS_TOKEN: not-a-real-token
+        run: uv run dbt parse --project-dir dbt --profiles-dir dbt

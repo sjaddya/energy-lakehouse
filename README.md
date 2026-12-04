@@ -1,6 +1,6 @@
 # Germany energy lakehouse
 
-![CI](https://github.com/sjaddya/energy-lakehouse/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/sjaddya/energy-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)
 
 > How much cheaper is Germany's wholesale electricity in windy, sunny hours — and which
 > weather produced them? An hourly pipeline over Bundesnetzagentur (SMARD) market data and
@@ -203,6 +203,42 @@ local runs — are never read in the job.
 
 The one operational trap: a Git-folder job runs the **last-pulled** state of the folder, not
 the branch head. Pushing to `main` changes nothing in Databricks until the folder is pulled.
+
+## Continuous integration
+
+Every push to `main` and every pull request runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+on a clean Ubuntu machine. `uv sync --locked` installs from the lockfile rather than resolving,
+so CI fails if `uv.lock` and `pyproject.toml` have drifted - the environment is the one that was
+tested, not one that merely satisfies the same constraints.
+
+| Step | What it would catch |
+|---|---|
+| `ruff check` | unused imports, shadowed names, mutable defaults, `S` security rules |
+| `ruff format --check` | any file a contributor forgot to format |
+| `mypy` (strict) | type errors — **the only place this runs**, see below |
+| `pytest` | 138 unit tests, 99% line coverage |
+| `dbt parse` | a broken `ref`, a missing macro, bad Jinja, malformed schema YAML |
+
+Two things worth saying plainly, because both are the kind of gap a green badge hides:
+
+- **`mypy` cannot run on the machine this was written on.** Windows Smart App Control blocks the
+  compiled extension it loads, so `make typecheck` fails locally with a DLL error that has
+  nothing to do with the code. CI is not a second opinion on the type checking here. It is the
+  only opinion. That is also why the Makefile calls every tool as `python -m <tool>` rather than
+  through the generated `.exe` launchers.
+- **CI does not build the dbt project, and that is a deliberate limit.** `dbt build` needs a
+  warehouse, a token in CI and a slice of a daily serverless allowance that nothing in this
+  repository can measure. It already runs hourly in the scheduled Databricks job, against live
+  data, with all 51 data tests - a stronger statement than a CI run against a dev schema would
+  make. What CI adds is the half that needs no warehouse: `dbt parse` builds the manifest
+  offline and exits 2 on a broken reference. So the badge means *the project is structurally
+  valid and the Python is correct*. It does not mean the warehouse is healthy. The run log and
+  the freshness tests answer that, and they answer it on a schedule rather than on a push.
+
+Dependency updates arrive as Dependabot pull requests, monthly, for `uv` packages and GitHub
+Actions alike. Each one runs the full pipeline above before it can be merged, which is the
+point: a lockfile bump that breaks a lint rule or a type stub announces itself in the PR
+instead of in the next push to `main`.
 
 ## Monitoring
 
