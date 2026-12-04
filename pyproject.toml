@@ -22,6 +22,18 @@ dev = [
     "ruff>=0.6",
 ]
 
+# The dashboard only. Kept out of `dev` so the loaders, the dbt project and CI
+# do not carry a web framework they never import, and out of `dependencies` so
+# installing this package to run a notebook does not drag in Streamlit.
+# app/requirements.txt pins the same set for Streamlit Community Cloud, which
+# does not read dependency groups.
+dashboard = [
+    "streamlit>=1.40",
+    "altair>=5.5",   # alt.theme.register; alt.themes is deprecated from 5.5
+    "pandas>=2.2",
+    "pyarrow>=17.0",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

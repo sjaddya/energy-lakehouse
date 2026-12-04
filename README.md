@@ -6,10 +6,12 @@
 > weather produced them? An hourly pipeline over Bundesnetzagentur (SMARD) market data and
 > Deutscher Wetterdienst (DWD) weather observations.
 
-**Status:** in development. Ingestion, silver and gold are built and running on Databricks
-over an `energy` catalog — see [`docs/data-dictionary.md`](docs/data-dictionary.md) for every
-table and column. Data quality is tested in dbt: 39 data tests plus 6 unit tests on the
-formulas. Orchestration and the dashboard are next; no results are published yet.
+**Status:** running. Ingestion, silver and gold are built on Databricks over an `energy`
+catalog — see [`docs/data-dictionary.md`](docs/data-dictionary.md) for every table and
+column. Two Lakeflow jobs load and rebuild it on a schedule, a run log records what each run
+brought in, and CI checks the Python and the dbt project on every push. Data quality is
+tested in dbt: 51 data tests plus 6 unit tests on the formulas. The dashboard is built,
+rendered and checked against real exported Parquet; publishing it is the next step.
 
 ---
 
@@ -52,13 +54,15 @@ Source research, every filter ID proved against the published CSVs, and every tr
 
 ## Results
 
-Measured, not estimated. The dashboard row stays empty until the dashboard exists; the rest
-are read off the scheduled pipeline as it runs.
+Measured, not estimated, and read off the scheduled pipeline as it runs. The headline moves
+every day, because the window is the 90 days ending on the newest complete one — the figures
+here are the ones the dashboard exported on 04.12.2026, and the dashboard always states its
+own anchor day rather than trusting this table to stay current.
 
 | Measure | Value |
 |---|---|
-| Headline: price difference, top vs bottom quartile | **−€166.03/MWh** (€97.50 vs €263.54), 90 days to 03.12.2026 |
-| Hours behind that number | 2,134 of the 2,161 in the window, both published as columns |
+| Headline: price difference, top vs bottom quartile | **−€164.85/MWh** (€100.14 vs €264.99), 90 days to 04.12.2026 |
+| Hours behind that number | 2,114 of the 2,161 in the window, both published as columns |
 | Known upstream gap | SMARD publishes no day-ahead price for 21.11.2026 — 24 rows, 24 nulls, in the live API |
 | Data freshness (source → gold) | SMARD under 1 h 25 min; DWD 18 h measured against a 48 h threshold |
 | Rows per run / total rows | 8,736 per weekly SMARD chunk; 181,285 power + 306,230 weather |
@@ -203,6 +207,59 @@ local runs — are never read in the job.
 
 The one operational trap: a Git-folder job runs the **last-pulled** state of the folder, not
 the branch head. Pushing to `main` changes nothing in Databricks until the folder is pulled.
+
+## The dashboard
+
+[`app/dashboard.py`](app/dashboard.py) — three charts, in the order the question is actually
+asked: the answer as four bars, every hour behind it, and whether it still holds this week.
+
+**It reads Parquet files and never queries Databricks.** That is the whole design, and each
+reason on its own would be enough:
+
+- a public page that queries the warehouse needs a token wherever it is hosted, and the one
+  rule this project has never bent is that the token lives outside the repository;
+- Free Edition serverless has a daily allowance, so a page anyone can open is an allowance
+  anyone can spend — and running out is the one failure nothing here can see;
+- a sleeping warehouse takes tens of seconds to wake. A file does not sleep.
+
+The cost is that the page is exactly as old as the last export, which is why `meta.parquet`
+carries the window bounds and both freshness timestamps: the page states its own age in
+words instead of implying it is live.
+
+[`src/energy_lakehouse/export.py`](src/energy_lakehouse/export.py) defines what is exported
+and is unit-tested without a warehouse. The filter is the part worth naming:
+
+```sql
+WHERE in_headline_window AND has_price AND mix_is_complete
+```
+
+`in_headline_window` alone is not "the data behind the claim". SMARD pads the current week
+with rows that exist and are blank, so the window flags 2,161 hours of which only 2,114
+carry a price. Chart and headline read the same filtered file, so they cannot describe
+different periods while both looking right.
+
+Three choices in the charts worth defending:
+
+- **No dual-axis chart.** Comparing price against output over time is two stacked panels
+  sharing one x axis, not two y-scales on one plot. A second scale invents whatever
+  correlation its alignment happens to produce.
+- **Hue carries renewable output, length carries price.** The quartile bars use an ordinal
+  blue ramp, so the colour encodes the ordered variable and the bar encodes the measured
+  one — two different facts, not the same fact twice.
+- **Every palette was validated, not eyeballed** — lightness band, chroma floor,
+  colour-vision separation and contrast, measured against the white surface the page
+  renders on. The one colour below 3:1 is directly labelled, and every chart carries a
+  table view beneath it so no value is reachable only by hovering.
+
+**Rendered and looked at, not just linted.** Opening the page found four defects that no
+test, type-check or palette validator could see: a euro sign inside a d3 number format,
+which is invalid, so Vega threw mid-render and drew the axes with no bars at all; timestamps
+that arrive from Parquet tagged `Etc/UTC` while holding Berlin wall-clock readings, which
+would have shifted every point by an hour in a German reader's browser and mislabelled a
+tooltip headed "Hour (Berlin)"; a trend line whose overlay markers do not inherit its colour
+and so rendered blue on a blue scatter; and a rotated axis title taller than its own panel,
+clipped to "Price (€/". The last step of the method is to open the thing and look at it,
+because every one of those renders cleanly and silently.
 
 ## Continuous integration
 

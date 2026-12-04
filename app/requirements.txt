@@ -1,0 +1,13 @@
+# Streamlit Community Cloud reads this file, not pyproject.toml's dependency
+# groups, so the dashboard's dependencies are stated twice on purpose. The
+# floors live in the `dashboard` group in pyproject.toml; these are exact pins,
+# so the deployed page runs the versions the page was actually rendered and
+# checked against rather than whatever PyPI serves on deploy day.
+streamlit==1.68.0
+altair==6.3.0
+pandas==3.1.1
+pyarrow==26.0.1
+
+# The page localises Berlin wall-clock timestamps itself, so it needs a zoneinfo
+# database rather than whatever the host image happens to carry.
+tzdata==2026.6

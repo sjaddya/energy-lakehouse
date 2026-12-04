@@ -1,0 +1,14 @@
+# The palette in app/dashboard.py was validated against a white chart surface:
+# lightness band, chroma floor, colour-vision separation and contrast were all
+# measured on #ffffff. A dark theme is not an automatic flip of those values -
+# it needs its own steps, re-validated - so until that exists the app is pinned
+# to light rather than silently rendering a palette nothing checked.
+[theme]
+base = "light"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f9f9f9"
+textColor = "#191919"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
