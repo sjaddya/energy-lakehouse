@@ -219,6 +219,10 @@ tested, not one that merely satisfies the same constraints.
 | `pytest` | 138 unit tests, 99% line coverage |
 | `dbt parse` | a broken `ref`, a missing macro, bad Jinja, malformed schema YAML |
 
+`dbt parse` is preceded by `dbt deps`, because `dbt_packages/` is gitignored and a fresh
+checkout has no `dbt_utils`. `package-lock.yml` is committed, so CI installs 1.4.1 and not
+whatever the range resolves to today.
+
 Two things worth saying plainly, because both are the kind of gap a green badge hides:
 
 - **`mypy` cannot run on the machine this was written on.** Windows Smart App Control blocks the

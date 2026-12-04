@@ -40,6 +40,17 @@ jobs:
       # data. `parse` is the part that needs neither. It builds the manifest
       # offline and fails on a broken `ref`, a missing macro, bad Jinja or
       # malformed schema YAML - exit 2, measured, not assumed.
+      - name: Install dbt packages
+        env:
+          DATABRICKS_HOST: example.cloud.databricks.com
+          DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/none
+          DATABRICKS_TOKEN: not-a-real-token
+        # `dbt_packages/` is gitignored - the lockfile is committed, the
+        # downloaded code is not - so a fresh checkout has no dbt_utils and
+        # `parse` fails before it reads a single model. Local runs hide this,
+        # because the directory is already there.
+        run: uv run dbt deps --project-dir dbt --profiles-dir dbt
+
       - name: dbt project parses
         env:
           # dbt loads a profile to pick an adapter; `parse` never opens a
