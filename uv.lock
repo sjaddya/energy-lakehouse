@@ -829,7 +829,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dashboard = [
-    { name = "altair", specifier = ">=5.4" },
+    { name = "altair", specifier = ">=5.5" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=17.0" },
     { name = "streamlit", specifier = ">=1.40" },
