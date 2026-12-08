@@ -66,9 +66,10 @@ own anchor day rather than trusting this table to stay current.
 | Known upstream gap | SMARD publishes no day-ahead price for 21.11.2026 — 24 rows, 24 nulls, in the live API |
 | Data freshness (source → gold) | SMARD under 1 h 25 min; DWD 18 h measured against a 48 h threshold |
 | Rows per run / total rows | 8,736 per weekly SMARD chunk; 181,285 power + 306,230 weather |
-| Pipeline runtime | 230 s hourly (load 128 s + dbt 102 s); 145 s weather |
+| Pipeline runtime | 273 s hourly, measured over the 7 days to 08.12.2026: `bronze_smard` 150 s avg (124-188 s, n=143), `dbt_build` 123 s avg (77-195 s, n=128) |
 | Tests (unit / integration / data) | 138 / 1 / 46 |
-| Monthly cost | €0 on Databricks Free Edition — about 1.7 h of serverless compute per day |
+| Scheduled reliability | 15 of 168 hourly runs failed in the 7 days to 08.12.2026 — two upstream data incidents, no code defect |
+| Monthly cost | €0 on Databricks Free Edition — 56-62 DBU/day measured in `system.billing.usage`, against an allowance Databricks publishes nowhere |
 
 ## Key decisions
 
@@ -151,7 +152,7 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
     hour earlier carrying the same value, that no weather station has gone quiet, and that the
     headline window ends on a day the headline can actually describe.
   - **3 freshness tests**, one per source, shaped differently because the sources are: gold at
-    most 2 h behind the newest hour bronze holds, tomorrow's prices present after 13:00 Berlin,
+    most 2 h behind the newest hour bronze holds, tomorrow's prices present after 14:00 Berlin,
     the newest weather observation under 48 h old. All three fail the run. The two that compare
     against the wall clock warned rather than failed until the loads were scheduled, and the one
     word that changed it is `clock_freshness_severity` in `dbt_project.yml`.
@@ -288,8 +289,9 @@ Two things worth saying plainly, because both are the kind of gap a green badge 
   only opinion. That is also why the Makefile calls every tool as `python -m <tool>` rather than
   through the generated `.exe` launchers.
 - **CI does not build the dbt project, and that is a deliberate limit.** `dbt build` needs a
-  warehouse, a token in CI and a slice of a daily serverless allowance that nothing in this
-  repository can measure. It already runs hourly in the scheduled Databricks job, against live
+  warehouse, a token in CI and a slice of a daily serverless allowance. The spend itself is
+  measurable - `system.billing.usage` reports it per day and per job - but the allowance it is
+  spent against is not published, so there is no ratio to watch and no threshold to stop at. It already runs hourly in the scheduled Databricks job, against live
   data, with all 51 data tests - a stronger statement than a CI run against a dev schema would
   make. What CI adds is the half that needs no warehouse: `dbt parse` builds the manifest
   offline and exits 2 on a broken reference. So the badge means *the project is structurally
@@ -367,8 +369,13 @@ GROUP  BY 1, 2, 3;   -- never sum across usage_unit: it adds compute DBU to egre
 
 `system.billing.usage` lags by hours — on the first scheduled day, three runs had completed
 with no billing rows for any of them. **It reports overspend; it cannot prevent it.** And the
-Free Edition allowance itself appears only in the account console, so the one failure that
-would stop this pipeline dead is the one failure no table and no test in this project can see.
+Free Edition allowance is worse than hard to reach: there is no account console on Free
+Edition, no Usage or Billing page anywhere in the workspace settings, and no figure in the
+public documentation - only the statement that exceeding the quota stops compute for the rest
+of the day, and in extreme cases the rest of the month. So consumption is measurable to three
+decimal places, and the limit it approaches is not a number anyone outside Databricks holds.
+The one failure that would stop this pipeline dead is still the one failure nothing here can
+see coming - not now for want of an instrument, but for want of a published denominator.
 Queries are documented here rather than modelled, so that a clone into a workspace without
 system tables still builds.
 

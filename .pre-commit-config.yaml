@@ -10,9 +10,24 @@ repos:
       - id: check-added-large-files
         args: ["--maxkb=1000"]
       - id: detect-private-key
+
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.8
+    # Keep this rev in step with the ruff version uv resolves for the dev group in
+    # uv.lock. When they drift, the hook and `uv run ruff` are two different linters
+    # and a commit can pass here and fail in CI on a rule one of them does not have.
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
+
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    # CI's first step is `uv sync --locked`, which refuses to run if uv.lock has
+    # drifted from pyproject.toml at all - including a dependency group's version
+    # specifier. That is exactly how run #60 went red in twelve seconds: a specifier
+    # was raised, the lockfile was never regenerated, and nothing local noticed
+    # because every local command re-locks on the fly. This hook runs the same check
+    # before the commit exists, which is the only place it can still be cheap.
+    rev: 0.11.8
+    hooks:
+      - id: uv-lock

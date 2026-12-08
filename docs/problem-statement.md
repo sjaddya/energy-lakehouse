@@ -103,7 +103,7 @@ else pays a fixed rate and their bill does not move with these hours.
 - **Freshness**, which means two different things here. Generation and load are published about
   an hour and a half after the fact, so the check is that gold is never more than 2 hours behind
   the newest published hour. The day-ahead price is published for the *following* day around
-  midday, so for the price the check is the opposite: after 13:00 Berlin, tomorrow's hours must
+  midday, so for the price the check is the opposite: after 14:00 Berlin, tomorrow's hours must
   be present, and their absence is the alarm. The weather is a third case again: DWD rewrites
   one file per station per day, so the check is that the newest weather hour is no more than
   48 hours old. All three are shown on the dashboard.

@@ -153,7 +153,9 @@ The day-ahead auction publishes tomorrow's prices around midday, so the price se
 
 - **Freshness means two different things.** For generation and load, freshness = how far behind
   now the newest value is (target: under 2 h). For price, the check is the opposite: tomorrow's
-  prices should be present after ~13:00 Berlin, and their absence is the alarm.
+  prices are published shortly after the 12:00 auction, so the check is that they are present
+  after 14:00 Berlin - one hour of allowance for SMARD to ingest them - and their absence is
+  the alarm.
 - **The join must be inner, on realised hours only.** Joining price to generation blindly would
   produce rows with a price and no generation for every future hour, and any average computed
   over them would be wrong. Gold only contains hours where both sides are non-null.
