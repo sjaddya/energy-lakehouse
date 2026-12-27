@@ -18,14 +18,43 @@
 -- stays correct for them. Whether a day's hour count is one the calendar allows
 -- is a separate test, which is how a partial day can be accepted here and
 -- questioned there.
+--
+-- The window stops at today, and that boundary was bought with an incident.
+-- SMARD serves weekly chunks, and the day-ahead price crosses into a new week
+-- before the other twelve series do, because tomorrow's prices exist before
+-- tomorrow's generation does. On Sunday 06.12.2026 the load therefore held the
+-- week of 07.12 for the price and the previous week for everything else, and
+-- this test read seven future days carrying 24 rows where it expected 24 x 13.
+-- It failed thirteen hours running, skipped the entire gold layer each time,
+-- and stopped only when the remaining chunks rolled forward on their own.
+-- Nothing had been missing. A day in the future is not a day with missing data;
+-- it is a day that has not happened, and the twelve series saying nothing about
+-- it are correct to say nothing.
+--
+-- The version above handled a ragged edge in HOURS and missed a ragged edge in
+-- SERIES, which is the more interesting half of the same thought: the loaded
+-- range is partial at both ends, and only the backward end is partial in a way
+-- a per-day hour count already absorbs.
+--
+-- The price of the boundary is that this test now reads the clock, so it is no
+-- longer a pure function of the table. That is a real loss and it buys the
+-- right thing: every realised day is still asserted exactly as before, and the
+-- forward edge - the only place the rectangle was ever ragged in series - is
+-- not asserted at all.
 
-WITH per_day AS (
-    SELECT date_berlin,
-           count(*)                       AS rows_total,
-           count(DISTINCT hour_start_utc) AS hours,
-           count(DISTINCT filter_id)      AS series_present
-    FROM {{ ref('power_hourly') }}
-    GROUP BY date_berlin
+WITH clock AS (
+    SELECT date(from_utc_timestamp(current_timestamp(), 'Europe/Berlin')) AS berlin_today
+),
+
+per_day AS (
+    SELECT p.date_berlin,
+           count(*)                         AS rows_total,
+           count(DISTINCT p.hour_start_utc) AS hours,
+           count(DISTINCT p.filter_id)      AS series_present
+    FROM {{ ref('power_hourly') }} AS p
+    CROSS JOIN clock AS c
+    WHERE p.date_berlin <= c.berlin_today
+    GROUP BY p.date_berlin
 ),
 
 expected AS (
@@ -35,7 +64,7 @@ expected AS (
 SELECT d.date_berlin,
        d.hours,
        d.series_present,
-       e.series        AS series_expected,
+       e.series           AS series_expected,
        d.rows_total,
        d.hours * e.series AS rows_expected
 FROM per_day AS d

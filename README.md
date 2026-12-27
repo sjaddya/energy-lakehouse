@@ -148,9 +148,9 @@ variables whose value starts with `/`, which turns `DATABRICKS_HTTP_PATH` into a
     fourteen assertions written as SQL in `dbt/tests/` for the rules a range cannot express — that
     every series named in the seed has realised data, that silver keeps the newest bronze hour,
     that a Berlin day holds 23, 24 or 25 hours, that no MWh series is negative, that each day
-    holds exactly one row per series per hour, that every DWD row lands in silver exactly one
-    hour earlier carrying the same value, that no weather station has gone quiet, and that the
-    headline window ends on a day the headline can actually describe.
+    holds exactly one row per series per hour up to today, that every DWD row lands in silver
+    exactly one hour earlier carrying the same value, that no weather station has gone quiet,
+    and that the headline window ends on a day the headline can actually describe.
   - **3 freshness tests**, one per source, shaped differently because the sources are: gold at
     most 2 h behind the newest hour bronze holds, tomorrow's prices present after 14:00 Berlin,
     the newest weather observation under 48 h old. All three fail the run. The two that compare
