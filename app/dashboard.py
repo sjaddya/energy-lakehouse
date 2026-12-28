@@ -479,7 +479,12 @@ stats = [
         f"€{bottom['day_ahead_price_eur_mwh_avg']:,.0f}",
         "/MWh",
         quantile_strip(in_quartile[1], ORDINAL_BLUE[0]) if strips_agree else "",
-        "spread of its 529 hours, €0&ndash;400",
+        # Read from the same file the strip is drawn from, never typed in. A
+        # literal here was correct for one export and wrong for the next: the
+        # window rolls forward, the quartile sizes move, and a hardcoded count
+        # becomes a caption that contradicts the picture beside it.
+        f"spread of its {int(bounds.loc[1, 'hours']):,} hours, "
+        f"€{STRIP_LO:,.0f}&ndash;{STRIP_HI:,.0f}",
     ),
     (
         "Windiest quarter",
