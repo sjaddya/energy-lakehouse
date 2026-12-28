@@ -23,6 +23,15 @@ htmlcov/
 data/*
 !data/.gitkeep
 
+# ...except the dashboard's three exported Parquet files. Streamlit Community
+# Cloud deploys from GitHub, so anything ignored here is simply absent from the
+# deployed app - and local testing can never catch that, because locally the
+# files are sitting right there. Git does not descend into an excluded
+# directory, so the directory itself has to be re-included before the glob
+# inside it can match. Both lines are required; neither works alone.
+!data/dashboard/
+!data/dashboard/*.parquet
+
 # dbt: build artefacts and logs, never the project files
 dbt/target/
 dbt/logs/
