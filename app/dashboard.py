@@ -224,6 +224,87 @@ def staleness_notice(meta: pd.Series) -> str:
     )
 
 
+# -------------------------------------------------------------- micro-charts
+STRIP_LO, STRIP_HI = 0.0, 400.0  # shared price axis; 98% of charted hours fit
+
+
+def quantile_strip(values: pd.Series, colour: str, width: int = 150) -> str:
+    """A box-and-whisker shrunk to the size of a word, as inline SVG.
+
+    An average is a claim with a shape behind it, and this page's own second
+    chart exists because four averages can hide almost anything. Printing the
+    shape beside the average costs one line of vertical space and stops the
+    number reading as if every hour in that quartile cost the same.
+
+    Both strips are drawn on ONE axis (STRIP_LO..STRIP_HI), which is the whole
+    point: the quartile 4 box sits visibly left of the quartile 1 box and the
+    reader sees the headline spread without reading a number. A per-strip axis
+    would have scaled that difference away.
+
+    98% of charted hours fall under 400 EUR/MWh, so the axis stops there and a
+    whisker that runs past it gets a chevron instead of being silently cut. The
+    alternative, an axis reaching the 937 EUR maximum, squashes both boxes into
+    the left sixth of the strip and shows nothing.
+    """
+    height, pad = 26, 1
+    span = STRIP_HI - STRIP_LO
+
+    def x(value: float) -> float:
+        clamped = min(max(value, STRIP_LO), STRIP_HI)
+        return pad + (clamped - STRIP_LO) / span * (width - 2 * pad)
+
+    lo, q1, med, q3, hi = (
+        values.min(),
+        values.quantile(0.25),
+        values.median(),
+        values.quantile(0.75),
+        values.max(),
+    )
+    mid = height / 2
+    overflow = (
+        f"<path d='M{width - 7} {mid - 4} l5 4 l-5 4' fill='none' "
+        f"stroke='{colour}' stroke-width='1.5'/>"
+        if hi > STRIP_HI
+        else ""
+    )
+    return (
+        f"<svg viewBox='0 0 {width} {height}' width='100%' height='{height}' "
+        f"role='img' aria-label='Price spread: lowest {lo:,.0f}, "
+        f"quarter of hours below {q1:,.0f}, median {med:,.0f}, "
+        f"three quarters below {q3:,.0f}, highest {hi:,.0f} euro per MWh.' "
+        f"style='display:block;overflow:visible'>"
+        f"<line x1='{pad}' y1='{mid}' x2='{width - pad}' y2='{mid}' "
+        f"stroke='{GRID}' stroke-width='1'/>"
+        f"<line x1='{x(lo):.1f}' y1='{mid}' x2='{x(hi):.1f}' y2='{mid}' "
+        f"stroke='{colour}' stroke-width='1' opacity='0.55'/>"
+        f"<rect x='{x(q1):.1f}' y='{mid - 5}' width='{max(x(q3) - x(q1), 2):.1f}' "
+        f"height='10' rx='2' fill='{colour}' opacity='0.3'/>"
+        f"<line x1='{x(med):.1f}' y1='{mid - 7}' x2='{x(med):.1f}' y2='{mid + 7}' "
+        f"stroke='{colour}' stroke-width='2.5' stroke-linecap='round'/>"
+        f"{overflow}</svg>"
+    )
+
+
+def proportion_strip(part: int, whole: int, colour: str, width: int = 150) -> str:
+    """A filled track, deliberately a different mark from `quantile_strip`.
+
+    This one encodes a share, not a distribution, so it must not read as the
+    same kind of object sitting beside it. 44 of 2,114 draws as a sliver, which
+    is the honest picture: those hours are rare, and a mark that made them look
+    substantial would be the lie.
+    """
+    height, mid = 26, 13
+    filled = max((part / whole) * width, 2.0) if whole else 0.0
+    return (
+        f"<svg viewBox='0 0 {width} {height}' width='100%' height='{height}' "
+        f"role='img' aria-label='{part:,} of {whole:,} charted hours, "
+        f"{part / whole * 100:.1f} per cent.' style='display:block'>"
+        f"<rect x='0' y='{mid - 5}' width='{width}' height='10' rx='2' fill='{GRID}'/>"
+        f"<rect x='0' y='{mid - 5}' width='{filled:.1f}' height='10' rx='2' "
+        f"fill='{colour}'/></svg>"
+    )
+
+
 # ------------------------------------------------------------------- page
 st.set_page_config(
     page_title="German power prices vs wind and solar",
@@ -304,6 +385,8 @@ st.markdown(
     .stat-value {{ font-size: 1.65rem; font-weight: 600; color: {INK};
                    line-height: 1; font-variant-numeric: tabular-nums; }}
     .stat-unit {{ font-size: 0.8rem; font-weight: 400; color: {INK_SECONDARY}; }}
+    .stat-strip {{ margin-top: 0.55rem; }}
+    .stat-note {{ font-size: 0.7rem; color: {INK_SECONDARY}; margin-top: 0.15rem; }}
 
     .freshness {{ display: flex; gap: 2rem; flex-wrap: wrap; margin-top: 1.5rem;
                   padding: 0.85rem 0; border-top: 1px solid {GRID};
@@ -332,8 +415,8 @@ st.markdown(
       .herorow, .stats, .freshness {{ display: block; }}
       .statblock {{ margin-top: 1.6rem; }}
       .prov {{ gap: 0.5rem 1.4rem; }}
-      .stat {{ display: flex; justify-content: space-between; align-items: baseline;
-               padding: 0.8rem 0; border-bottom: 1px solid {GRID}; }}
+      .stat {{ display: block; padding: 0.8rem 0; border-bottom: 1px solid {GRID}; }}
+      .stat-head {{ display: flex; justify-content: space-between; align-items: baseline; }}
       .stat-label {{ margin-bottom: 0; text-transform: none; letter-spacing: 0;
                      font-size: 0.875rem; }}
       .stat-value {{ font-size: 1.35rem; }}
@@ -374,16 +457,54 @@ bottom = quartiles.loc[quartiles["quartile"] == 1].iloc[0]
 spread = top["day_ahead_price_eur_mwh_avg"] - bottom["day_ahead_price_eur_mwh_avg"]
 
 cheap_hours = int(hours["is_cheap_or_negative_price"].sum())
+
+# Which quartile an hour belongs to is a decision the warehouse already made, so
+# this does not re-derive the cut - it applies the boundaries the warehouse
+# published in quartiles.parquet. The counts are then checked against that same
+# file's `hours` column: if they ever disagree the strips are dropped rather than
+# drawn, because a distribution that does not match the average printed above it
+# is worse than no distribution at all.
+bounds = quartiles.set_index("quartile")
+in_quartile = {
+    int(q): hours["day_ahead_price_eur_mwh"][
+        hours["wind_solar_mwh"].between(row["wind_solar_mwh_min"], row["wind_solar_mwh_max"])
+    ]
+    for q, row in bounds.iterrows()
+}
+strips_agree = all(len(prices) == int(bounds.loc[q, "hours"]) for q, prices in in_quartile.items())
+
 stats = [
-    ("Calmest quarter", f"€{bottom['day_ahead_price_eur_mwh_avg']:,.0f}", "/MWh"),
-    ("Windiest quarter", f"€{top['day_ahead_price_eur_mwh_avg']:,.0f}", "/MWh"),
-    ("Hours at or below €0", f"{cheap_hours:,}", f"of {int(meta['charted_hours']):,}"),
+    (
+        "Calmest quarter",
+        f"€{bottom['day_ahead_price_eur_mwh_avg']:,.0f}",
+        "/MWh",
+        quantile_strip(in_quartile[1], ORDINAL_BLUE[0]) if strips_agree else "",
+        "spread of its 529 hours, €0&ndash;400",
+    ),
+    (
+        "Windiest quarter",
+        f"€{top['day_ahead_price_eur_mwh_avg']:,.0f}",
+        "/MWh",
+        quantile_strip(in_quartile[4], ORDINAL_BLUE[3]) if strips_agree else "",
+        "same axis &mdash; the whole box sits lower",
+    ),
+    (
+        "Hours at or below €0",
+        f"{cheap_hours:,}",
+        f"of {int(meta['charted_hours']):,}",
+        proportion_strip(cheap_hours, int(meta["charted_hours"]), SERIES_ORANGE),
+        f"{cheap_hours / int(meta['charted_hours']) * 100:.1f}% of charted hours",
+    ),
 ]
 stat_cells = "".join(
-    f"<div class='stat'><div class='stat-label'>{label}</div>"
+    f"<div class='stat'>"
+    f"<div class='stat-head'><div class='stat-label'>{label}</div>"
     f"<div class='stat-value'>{value}"
     f"<span class='stat-unit'> {unit}</span></div></div>"
-    for label, value, unit in stats
+    f"<div class='stat-strip'>{strip}"
+    f"<div class='stat-note'>{note}</div></div>"
+    f"</div>"
+    for label, value, unit, strip, note in stats
 )
 st.markdown(
     f"<div class='herorow'>"
