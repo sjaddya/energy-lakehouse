@@ -19,7 +19,7 @@
 -- is a separate test, which is how a partial day can be accepted here and
 -- questioned there.
 --
--- The window stops at today, and that boundary was bought with an incident.
+-- The window stops BEFORE today, and that boundary was bought with an incident.
 -- SMARD serves weekly chunks, and the day-ahead price crosses into a new week
 -- before the other twelve series do, because tomorrow's prices exist before
 -- tomorrow's generation does. On Sunday 06.12.2026 the load therefore held the
@@ -41,6 +41,24 @@
 -- right thing: every realised day is still asserted exactly as before, and the
 -- forward edge - the only place the rectangle was ever ragged in series - is
 -- not asserted at all.
+--
+-- The boundary then had to move one day further back, for the same reason one
+-- step earlier in the argument. Excluding tomorrow fixed six of the seven
+-- failing days; the seventh was TODAY, which failed every hour from 28.12.2026
+-- carrying 24 hours x 10 series where 24 x 13 was expected. Three of the
+-- thirteen series had not published yet. That is the forward edge again, just
+-- inside the current day instead of past it: a day still in progress is not a
+-- day with missing data either, and a series that has not published its 18:00
+-- figure at 18:20 is not a series that has stopped. So the comparison is now
+-- strictly less than today.
+--
+-- What this costs, stated plainly: no run asserts today's shape until the day
+-- is over. A series that genuinely dies at 09:00 is caught tomorrow, not this
+-- morning. That is the same trade the previous paragraph already made for
+-- tomorrow, extended by one day, and it is the right side of the trade here -
+-- the test was failing on correct data every single hour, which skipped the
+-- whole gold layer and made the dashboard go stale. A test that cries wolf
+-- hourly does not protect anything; it just trains you to ignore the email.
 
 WITH clock AS (
     SELECT date(from_utc_timestamp(current_timestamp(), 'Europe/Berlin')) AS berlin_today
@@ -53,7 +71,7 @@ per_day AS (
            count(DISTINCT p.filter_id)      AS series_present
     FROM {{ ref('power_hourly') }} AS p
     CROSS JOIN clock AS c
-    WHERE p.date_berlin <= c.berlin_today
+    WHERE p.date_berlin < c.berlin_today
     GROUP BY p.date_berlin
 ),
 
