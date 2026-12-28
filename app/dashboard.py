@@ -195,7 +195,33 @@ def freshness_rows(meta: pd.Series) -> list[tuple[str, str, str, str]]:
 
     rows = [price_row, weather_row]
     return [(status, ICONS[status], label, detail) for status, label, detail in rows]
-    return rows
+
+
+def staleness_notice(meta: pd.Series) -> str:
+    """A sentence, not a dot, when the export is old enough to mislead.
+
+    A coloured dot in the freshness strip says something is off. It does not say
+    what, or since when, and a reader who has never seen this page cannot tell a
+    deliberate snapshot from a pipeline that died quietly - which are the same
+    picture and very different facts. The second one costs trust the first does
+    not, so past the threshold the page says it in words, with the date, before
+    the first chart rather than after it.
+
+    Two days is the threshold because the export runs hourly: by 48 h roughly 48
+    consecutive runs have failed to leave a newer file behind, which is no longer
+    explainable as one missed run. Returns "" when the export is current, so the
+    caller can concatenate it unconditionally.
+    """
+    exported = pd.Timestamp(meta["exported_from_load_at"]).tz_convert(BERLIN)
+    age_days = (pd.Timestamp.now(tz=BERLIN) - exported).total_seconds() / 86400
+    if age_days < 2:
+        return ""
+    return (
+        f"<p class='stale'><strong>This is a snapshot, not a live page.</strong> The "
+        f"newest export is from {exported:%d.%m.%Y}, {age_days:.0f} days ago, so the "
+        f"window below ends {meta['window_end']:%d.%m.%Y} rather than today. Every "
+        f"figure here describes that window and is correct for it.</p>"
+    )
 
 
 # ------------------------------------------------------------------- page
@@ -208,10 +234,112 @@ st.set_page_config(
 st.markdown(
     f"""<style>
     .stApp {{ background: {SURFACE}; }}
-    .hero {{ font-size: 3.2rem; font-weight: 650; color: {INK};
-             line-height: 1.05; letter-spacing: -0.02em; }}
-    .hero-unit {{ font-size: 1.4rem; font-weight: 500; color: {INK_SECONDARY}; }}
+
+    /* Measure. layout="wide" caps nothing, so on a 1920px monitor the caption
+       under the title set as a single ~1800px line - around 230 characters,
+       roughly four times a readable measure. Streamlit has renamed this testid
+       between versions, so the older name is listed alongside; requirements.txt
+       pins 1.68.0, where stMainBlockContainer is the live one. If a future
+       Streamlit renames it again the page loses its cap and nothing errors, so
+       the paragraph rule below carries its own ch limit as a second line of
+       defence. */
+    div[data-testid="stMainBlockContainer"],
+    div[data-testid="block-container"] {{ max-width: 1240px; }}
     .caption {{ color: {INK_SECONDARY}; font-size: 0.9rem; }}
+    p.caption {{ max-width: 62ch; }}
+
+    /* Masthead: provenance above the fold. It used to live in the footer, under
+       three charts, where a reader deciding in ten seconds never reached it. */
+    .masthead {{ display: flex; align-items: center; justify-content: space-between;
+                 gap: 1rem; flex-wrap: wrap; padding-bottom: 0.85rem;
+                 border-bottom: 1px solid {AXIS}; margin-bottom: 1.6rem; }}
+    .masthead-mark {{ display: flex; align-items: center; gap: 0.55rem;
+                      font-weight: 600; color: {INK}; font-size: 0.95rem; }}
+    .masthead-dot {{ width: 13px; height: 13px; border-radius: 3px;
+                     background: {ORDINAL_BLUE[3]}; }}
+    .masthead-meta {{ color: {INK_SECONDARY}; font-size: 0.8rem; }}
+
+    /* Hero. Was a fixed 3.2rem; clamp keeps it from overflowing its column at
+       narrow widths and from shouting over the question at wide ones. It stays
+       in text ink deliberately: the figure is the DIFFERENCE between quartile 1
+       and quartile 4, so painting it any quartile's colour would say it belongs
+       to that quartile. It belongs to neither. */
+    .hero {{ font-size: clamp(2.6rem, 6.2vw, 4.4rem); font-weight: 600;
+             color: {INK}; line-height: 0.98; letter-spacing: -0.03em;
+             white-space: nowrap; font-variant-numeric: tabular-nums; }}
+    .hero-unit {{ font-size: 0.26em; font-weight: 500; color: {INK_SECONDARY};
+                  margin-left: 5px; letter-spacing: -0.01em; }}
+
+    /* Stat strip. st.metric cannot do uppercase labels, tabular figures, or the
+       phone layout below, so these are hand-built - which costs st.metric's
+       built-in rendering and is why the markup is here rather than in a call. */
+    /* Hero row. The hero figure is ~300px wide and the caption is capped at
+       62ch, so stacking the stats underneath left most of a 1440px screen empty
+       beside the hero. These sit side by side above 820px and stack below it,
+       which is the one breakpoint this page has. */
+    .herorow {{ display: flex; flex-wrap: wrap; gap: 3.4rem; align-items: flex-start;
+                margin-top: 1.8rem; }}
+    .heroblock {{ flex: 1 1 420px; min-width: 0; }}
+    .statblock {{ flex: 1 1 440px; min-width: 0; }}
+
+    /* Provenance. The question a reader cannot answer from charts alone is
+       whether the author built the pipeline or found a spreadsheet and drew
+       charts. Every figure in this strip is countable from the repository, which
+       is why runtime and reliability are NOT here: those were measured against a
+       pipeline that is currently stopped, and the notice above says so. */
+    .prov {{ display: flex; flex-wrap: wrap; gap: 0.7rem 2.2rem; align-items: baseline;
+             margin-top: 1.3rem; padding: 0.9rem 1.1rem; background: #fafafa;
+             border: 1px solid {GRID}; border-radius: 6px; }}
+    .prov-item {{ display: flex; align-items: baseline; gap: 0.4rem; }}
+    .prov-n {{ font-weight: 600; color: {INK}; font-size: 0.95rem;
+               font-variant-numeric: tabular-nums; }}
+    .prov-l {{ color: {INK_SECONDARY}; font-size: 0.8rem; }}
+    .prov-link {{ font-size: 0.8rem; }}
+
+    .stats {{ display: flex; gap: 2.6rem; flex-wrap: wrap; }}
+    .stat {{ min-width: 0; }}
+    .stat-label {{ font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em;
+                   text-transform: uppercase; color: {INK_SECONDARY};
+                   margin-bottom: 0.3rem; }}
+    .stat-value {{ font-size: 1.65rem; font-weight: 600; color: {INK};
+                   line-height: 1; font-variant-numeric: tabular-nums; }}
+    .stat-unit {{ font-size: 0.8rem; font-weight: 400; color: {INK_SECONDARY}; }}
+
+    .freshness {{ display: flex; gap: 2rem; flex-wrap: wrap; margin-top: 1.5rem;
+                  padding: 0.85rem 0; border-top: 1px solid {GRID};
+                  border-bottom: 1px solid {GRID}; }}
+    .fresh {{ display: flex; align-items: baseline; gap: 0.45rem; }}
+    .fresh strong {{ color: {INK}; font-size: 0.85rem; font-weight: 500; }}
+
+    .stale {{ margin: 1.3rem 0 0; padding: 0.85rem 1rem; background: #fffaf0;
+              border-left: 3px solid {STATUS["warning"]}; border-radius: 0 6px 6px 0;
+              font-size: 0.9rem; line-height: 1.55; color: {INK}; max-width: 70ch; }}
+
+    .footer {{ padding-top: 1.3rem; border-top: 1px solid {AXIS}; }}
+    .footer-name {{ font-size: 0.95rem; font-weight: 600; color: {INK}; }}
+
+    /* The screen-reader half of "icon + label + colour, never colour alone".
+       The icon is decorative to assistive tech, so without this a screen reader
+       hears the label and the detail and never learns the status. */
+    .sr-only {{ position: absolute; width: 1px; height: 1px; padding: 0;
+                margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
+                white-space: nowrap; border: 0; }}
+
+    /* 820px, not 640px: the hero and a three-across stat row need about 916px
+       between them, so the row wraps and strings break mid-value well before a
+       phone breakpoint would catch it. */
+    @media (max-width: 820px) {{
+      .herorow, .stats, .freshness {{ display: block; }}
+      .statblock {{ margin-top: 1.6rem; }}
+      .prov {{ gap: 0.5rem 1.4rem; }}
+      .stat {{ display: flex; justify-content: space-between; align-items: baseline;
+               padding: 0.8rem 0; border-bottom: 1px solid {GRID}; }}
+      .stat-label {{ margin-bottom: 0; text-transform: none; letter-spacing: 0;
+                     font-size: 0.875rem; }}
+      .stat-value {{ font-size: 1.35rem; }}
+      .fresh {{ padding: 0.35rem 0; }}
+      details > summary {{ min-height: 44px; display: flex; align-items: center; }}
+    }}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -220,6 +348,16 @@ hours = load("hours")
 quartiles = load("quartiles")
 meta = load("meta").iloc[0]
 
+st.markdown(
+    f"<div class='masthead'>"
+    f"<div class='masthead-mark'><span class='masthead-dot'></span>"
+    f"Energy Lakehouse</div>"
+    f"<div class='masthead-meta'>SMARD (Bundesnetzagentur) &middot; DWD "
+    f"&middot; updated "
+    f"{pd.Timestamp(meta['exported_from_load_at']).tz_convert(BERLIN):%d.%m.%Y}"
+    f"</div></div>",
+    unsafe_allow_html=True,
+)
 st.title("How much cheaper is German power in windy, sunny hours?")
 st.markdown(
     f"<p class='caption'>Day-ahead wholesale price against wind and solar output, "
@@ -235,42 +373,95 @@ top = quartiles.loc[quartiles["quartile"] == 4].iloc[0]
 bottom = quartiles.loc[quartiles["quartile"] == 1].iloc[0]
 spread = top["day_ahead_price_eur_mwh_avg"] - bottom["day_ahead_price_eur_mwh_avg"]
 
-left, right = st.columns([1, 2])
-with left:
-    st.markdown(
-        f"<div class='hero'>&minus;&euro;{abs(spread):,.2f}"
-        f"<span class='hero-unit'> /MWh</span></div>"
-        f"<p class='caption'>The windiest, sunniest quarter of hours is this much "
-        f"cheaper than the calmest, darkest quarter.</p>",
-        unsafe_allow_html=True,
-    )
-with right:
-    a, b, c = st.columns(3)
-    a.metric("Calmest quarter", f"€{bottom['day_ahead_price_eur_mwh_avg']:,.0f}/MWh")
-    b.metric("Windiest quarter", f"€{top['day_ahead_price_eur_mwh_avg']:,.0f}/MWh")
-    c.metric("Hours at or below €0", f"{int(hours['is_cheap_or_negative_price'].sum()):,}")
-
-# --------------------------------------------------------------- freshness
-cols = st.columns(4)
-for col, (status, icon, label, detail) in zip(cols, freshness_rows(meta), strict=False):
-    col.markdown(
-        f"<span style='color:{STATUS[status]};font-size:1.1rem'>{icon}</span> "
-        f"<strong style='color:{INK}'>{label}</strong><br>"
-        f"<span class='caption'>{detail}</span>",
-        unsafe_allow_html=True,
-    )
-cols[2].markdown(
-    f"<span style='color:{INK_SECONDARY};font-size:1.1rem'>●</span> "
-    f"<strong style='color:{INK}'>Window anchor</strong><br>"
-    f"<span class='caption'>{meta['anchor_day']:%d.%m.%Y}, newest complete day</span>",
+cheap_hours = int(hours["is_cheap_or_negative_price"].sum())
+stats = [
+    ("Calmest quarter", f"€{bottom['day_ahead_price_eur_mwh_avg']:,.0f}", "/MWh"),
+    ("Windiest quarter", f"€{top['day_ahead_price_eur_mwh_avg']:,.0f}", "/MWh"),
+    ("Hours at or below €0", f"{cheap_hours:,}", f"of {int(meta['charted_hours']):,}"),
+]
+stat_cells = "".join(
+    f"<div class='stat'><div class='stat-label'>{label}</div>"
+    f"<div class='stat-value'>{value}"
+    f"<span class='stat-unit'> {unit}</span></div></div>"
+    for label, value, unit in stats
+)
+st.markdown(
+    f"<div class='herorow'>"
+    f"<div class='heroblock'>"
+    f"<div class='hero'>&minus;&euro;{abs(spread):,.2f}"
+    f"<span class='hero-unit'>/MWh</span></div>"
+    f"<p class='caption'>The windiest, sunniest quarter of hours is this much "
+    f"cheaper than the calmest, darkest quarter.</p>"
+    f"</div>"
+    f"<div class='statblock'><div class='stats'>{stat_cells}</div></div>"
+    f"</div>",
     unsafe_allow_html=True,
 )
-cols[3].markdown(
-    f"<span style='color:{INK_SECONDARY};font-size:1.1rem'>●</span> "
-    f"<strong style='color:{INK}'>Exported</strong><br>"
-    f"<span class='caption'>"
-    f"{pd.Timestamp(meta['exported_from_load_at']).tz_convert(BERLIN):%d.%m.%Y %H:%M} Berlin"
-    f"</span>",
+
+# --------------------------------------------------------------- freshness
+# Built as one list rather than zipped into four columns. The old version zipped
+# two rows across four columns with strict=False and then overwrote cells 2 and 3
+# by hand: correct only while freshness_rows returned exactly two rows, with
+# nothing asserting it and no error if that ever changed.
+STATUS_WORD = {"good": "", "warning": "Warning: ", "critical": "Critical: "}
+fresh_items = [
+    *freshness_rows(meta),
+    (
+        "neutral",
+        "●",
+        "Window anchor",
+        f"{meta['anchor_day']:%d.%m.%Y}, newest complete day",
+    ),
+    (
+        "neutral",
+        "●",
+        "Exported",
+        f"{pd.Timestamp(meta['exported_from_load_at']).tz_convert(BERLIN):%d.%m.%Y %H:%M} Berlin",
+    ),
+]
+st.markdown(
+    "<div class='freshness'>"
+    + "".join(
+        f"<div class='fresh'>"
+        f"<span style='color:{STATUS.get(status, INK_SECONDARY)}' aria-hidden='true'>"
+        f"{icon}</span>"
+        f"<div><strong><span class='sr-only'>{STATUS_WORD.get(status, '')}</span>"
+        f"{label}</strong><br>"
+        f"<span class='caption'>{detail}</span></div></div>"
+        for status, icon, label, detail in fresh_items
+    )
+    + "</div>"
+    + staleness_notice(meta),
+    unsafe_allow_html=True,
+)
+
+# ------------------------------------------------------------- provenance
+# Counted from the repository, not asserted from memory:
+#   7 models      - dbt/models/{silver,gold,monitoring}/*.sql
+#   51 dbt tests  - 15 singular in dbt/tests/*.sql + 36 declared in the schema ymls
+#   147 unit tests- pytest, src/ at 99% line coverage
+#   2,114 hours   - meta.charted_hours, the same filter the charts draw
+# Runtime and scheduled reliability are deliberately absent. Both were measured
+# against a pipeline that is currently stopped, so printing them beside a notice
+# saying the page is a snapshot would be two claims contradicting each other on
+# one screen - the precise failure this project keeps auditing itself for.
+window_days = (meta["window_end"] - meta["window_start"]).days
+provenance = [
+    ("7", "dbt models, bronze to gold"),
+    ("51", "dbt tests"),
+    ("147", "Python unit tests"),
+    (f"{int(meta['charted_hours']):,}", f"hours charted over {window_days} days"),
+]
+st.markdown(
+    "<div class='prov'>"
+    + "".join(
+        f"<div class='prov-item'><span class='prov-n'>{figure}</span>"
+        f"<span class='prov-l'>{label}</span></div>"
+        for figure, label in provenance
+    )
+    + "<div class='prov-item prov-link'>"
+    "<a href='https://github.com/sjaddya/energy-lakehouse'>Source and method</a>"
+    "</div></div>",
     unsafe_allow_html=True,
 )
 
@@ -329,7 +520,7 @@ bar_labels = (
         text=alt.Text("price_label:N"),
     )
 )
-st.altair_chart((bars + bar_labels).properties(height=320), use_container_width=True)
+st.altair_chart((bars + bar_labels).properties(height=320), width="stretch")
 
 with st.expander("Table view — the answer"):
     st.dataframe(
@@ -342,7 +533,7 @@ with st.expander("Table view — the answer"):
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
         # The table is the accessible route to the same numbers, so it formats
         # them the way the charts do - a bare 45457 beside an axis reading
         # 45,000 makes the reader convert before they can check one against
@@ -415,7 +606,7 @@ trend_label = (
     .mark_text(align="right", dx=-10, dy=-26, fontSize=13, font=FONT, color=SERIES_ORANGE)
     .encode(x="wind_solar_mwh:Q", y="day_ahead_price_eur_mwh:Q", text=alt.value("Median price"))
 )
-st.altair_chart((dots + trend + trend_label).properties(height=420), use_container_width=True)
+st.altair_chart((dots + trend + trend_label).properties(height=420), width="stretch")
 
 with st.expander("Table view — median price per band of output"):
     st.dataframe(
@@ -427,7 +618,7 @@ with st.expander("Table view — median price per band of output"):
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
         column_config={
             "Wind+solar (MWh)": st.column_config.NumberColumn(format="localized"),
             "Median price (€/MWh)": st.column_config.NumberColumn(format="%.2f"),
@@ -506,7 +697,7 @@ else:
             output_panel.properties(height=190, title=panel_title("Wind and solar output")),
             spacing=22,
         ).resolve_scale(x="shared"),
-        use_container_width=True,
+        width="stretch",
     )
 
     with st.expander("Table view — the last seven days"):
@@ -522,7 +713,7 @@ else:
             )
             .sort_values("Hour (Berlin)", ascending=False),
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             column_config={
                 "Hour (Berlin)": st.column_config.DatetimeColumn(format="DD.MM.YYYY HH:mm"),
                 "Price (€/MWh)": st.column_config.NumberColumn(format="%.2f"),
@@ -531,12 +722,14 @@ else:
             },
         )
 
-st.divider()
 st.markdown(
+    "<div class='footer'>"
+    "<div class='footer-name'>Somyajeet Addya</div>"
     "<p class='caption'>Built from SMARD (Bundesnetzagentur) and DWD open data. "
     "This page reads Parquet files exported by the pipeline and never queries the "
-    "warehouse — so it costs nothing to open, and it is exactly as current as the "
-    "export timestamp above says it is. "
-    "<a href='https://github.com/sjaddya/energy-lakehouse'>Source and method</a>.</p>",
+    "warehouse &mdash; so it costs nothing to open, and it is exactly as current as "
+    "the export timestamp above says it is. "
+    "<a href='https://github.com/sjaddya/energy-lakehouse'>Source and method on "
+    "GitHub</a>.</p></div>",
     unsafe_allow_html=True,
 )

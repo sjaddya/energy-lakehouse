@@ -26,14 +26,25 @@ believing it is would put empty hours on the screen. Measured on the live table:
 
 SMARD pads the current week with rows whose values are not published yet, so the
 window's last days hold rows that exist and are blank. The headline window flags
-2,161 hours; only 2,134 of them carry a price. The missing 27 are 21.11.2026,
-where SMARD published no day-ahead price at all, plus the ragged final hours of
-the newest day.
+2,161 hours; 2,134 of them carry a price. The missing 27 are 21.11.2026, where
+SMARD published no day-ahead price at all, plus the ragged final hours of the
+newest day.
 
-Every export therefore filters on `has_price AND mix_is_complete` as well as the
-window. The same 2,134 hours that produce the headline number are the hours that
-get drawn, which is the whole point: a chart and the sentence above it must
-describe the same data or the page contradicts itself.
+A price alone is not enough to plot an hour, because the x axis is wind and solar
+output: a further 20 hours carry a price but an incomplete generation mix. That
+leaves 2,114. Every export therefore filters on `has_price AND mix_is_complete`
+as well as the window, and it is those 2,114 hours that both produce the headline
+number and get drawn - which is the whole point: a chart and the sentence above it
+must describe the same data or the page contradicts itself.
+
+Provenance of the three figures, because they are not equally checkable. 2,161 is
+`meta.window_hours` and 2,114 is `meta.charted_hours`, so both can be read back
+from the exported Parquet at any time. 2,134 was measured against the warehouse
+and is NOT reproducible from this repository alone; it is recorded here as an
+observation, not as something a test asserts. An earlier version of this docstring
+said the 2,134 hours were the ones that get drawn, which contradicted this
+module's own WHERE clause and the figure the page prints - the exact failure this
+paragraph exists to warn about, committed in the docstring warning about it.
 """
 
 from collections.abc import Callable, Sequence
