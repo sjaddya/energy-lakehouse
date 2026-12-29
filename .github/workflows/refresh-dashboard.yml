@@ -1,0 +1,113 @@
+# Puts fresh data in front of the reader, so that nobody has to remember to.
+#
+# The hourly Databricks job rebuilds the warehouse. It does not touch this
+# repository, and the three Parquet files the published page reads are committed
+# here - so until this workflow existed, they changed only when a human ran
+# scripts/export_dashboard_data.py by hand. Between 04.12.2026 and 28.12.2026
+# nobody did. The page served a three-week-old market and looked perfectly
+# healthy doing it, because a stale dashboard is visually identical to a fresh
+# one. Automating the refresh is the only fix; everything else is a reminder.
+name: Refresh dashboard data
+
+on:
+  schedule:
+    # 05:40 UTC - 06:40 in Berlin in winter, 07:40 in summer.
+    #
+    # Chosen between two things. The hourly job starts at :20 and takes about
+    # four minutes, so :40 lands after a completed rebuild rather than in the
+    # middle of one. And a German working day starts at about 08:00 local, so a
+    # hiring manager opening the CV link at 09:00 sees data exported this
+    # morning instead of yesterday's.
+    - cron: "40 5 * * *"
+
+  # A schedule you cannot fire by hand is a schedule you cannot debug: the first
+  # run would be tomorrow and every fix would cost another day. Every test of
+  # this workflow, its first included, goes through this button.
+  workflow_dispatch:
+
+# The whole purpose is one commit. Nothing else is granted - no packages, no
+# issues, no pull requests - so a compromised step in this job cannot reach
+# anything but the files it is here to write.
+permissions:
+  contents: write
+
+concurrency:
+  # Two refreshes pushing the same three files would race, and the loser's push
+  # is rejected for being behind. A manual run during the scheduled one is the
+  # likely case. The newer export is strictly better data, so cancel the older.
+  group: refresh-dashboard
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      # Only the `export` group. `--no-default-groups` keeps dbt, mypy, ruff
+      # and pytest out of this job - none of them has anything to do with
+      # running three SELECTs, and dbt alone is most of CI's install time.
+      # `--locked` means a drifted lockfile fails here instead of resolving to
+      # something nobody has tested.
+      - name: Install the export dependencies (exactly as locked)
+        run: uv sync --locked --no-default-groups --group export
+
+      - name: Export the three Parquet files
+        env:
+          # Repository secrets, set once in Settings -> Secrets and variables ->
+          # Actions. The token is never committed, never written into a notebook
+          # and never printed: the script reads it from the environment and
+          # prints nothing that could carry it, and GitHub masks these values in
+          # logs even if something tried to.
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          # The summary is written whether the export passed or failed, which is
+          # why the status is captured rather than left to `set -e`. The run
+          # that fails is the run whose output is worth reading, and losing it
+          # to an early abort would mean opening the raw log every time.
+          status=0
+          uv run python scripts/export_dashboard_data.py 2>&1 \
+            | tee "$RUNNER_TEMP/refresh.log" || status=$?
+          {
+            echo "### Dashboard data refresh"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/refresh.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Commit the refresh, but only if the data moved
+        run: |
+          # The bot identity, on purpose. Forging a human author onto a machine
+          # commit would make `git log --author` lie about who changed what, and
+          # the automation is the thing worth being visible here.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Without this guard a frozen pipeline produces an identical export
+          # every morning and the history fills with commits that changed
+          # nothing. Note what an unchanged export means: the warehouse returned
+          # the same rows, which in a pipeline that rebuilds hourly is itself a
+          # symptom. The freshness check in the previous step is what fails on
+          # it; this step only declines to make a pointless commit.
+          if git diff --quiet -- data/dashboard; then
+            echo "The three exports are byte-identical to the committed ones."
+            echo "Nothing to commit - the warehouse returned the same rows."
+            echo "> Export ran, but the data had not moved - nothing committed." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git add data/dashboard
+          git commit -m "Refresh the exported dashboard data"
+          git push
+          echo "> Committed and pushed. The published page redeploys from this push." \
+            >> "$GITHUB_STEP_SUMMARY"
