@@ -820,6 +820,11 @@ dev = [
     { name = "respx" },
     { name = "ruff" },
 ]
+export = [
+    { name = "databricks-sql-connector" },
+    { name = "pandas" },
+    { name = "pyarrow" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -842,6 +847,11 @@ dev = [
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "respx", specifier = ">=0.21" },
     { name = "ruff", specifier = ">=0.6" },
+]
+export = [
+    { name = "databricks-sql-connector", specifier = ">=4.0" },
+    { name = "pandas", specifier = ">=2.2" },
+    { name = "pyarrow", specifier = ">=17.0" },
 ]
 
 [[package]]

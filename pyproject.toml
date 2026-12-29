@@ -34,6 +34,27 @@ dashboard = [
     "pyarrow>=17.0",
 ]
 
+# What the scheduled refresh needs, and nothing else.
+#
+# `databricks-sql-connector` used to be present only because `dbt-databricks`
+# happens to depend on it: scripts/export_dashboard_data.py imported a package
+# this project never declared, and it resolved by luck. That is survivable for
+# a script a human runs by hand with the dev group already installed. It is the
+# wrong footing for a nightly job - the day dbt-databricks drops or renames the
+# dependency, the refresh breaks, no commit lands, and the page goes stale
+# while looking perfectly healthy. That is the precise failure this automation
+# exists to end, so the dependency is declared on purpose and CI's `--locked`
+# check now guards it.
+#
+# Kept separate from `dev` so the refresh workflow installs three packages
+# instead of dbt, mypy, ruff and pytest, none of which have anything to do with
+# running three SELECTs.
+export = [
+    "databricks-sql-connector>=4.0",
+    "pandas>=2.2",
+    "pyarrow>=17.0",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

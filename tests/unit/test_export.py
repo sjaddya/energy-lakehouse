@@ -6,6 +6,7 @@ empty and a page rendering a convincing picture of nothing. These tests hold the
 three things that would do real damage.
 """
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,11 @@ from energy_lakehouse.export import (
     EXPORT_NAMES,
     EXPORTS,
     HOURS_SQL,
+    MAX_LOAD_AGE,
     META_SQL,
     QUARTILES_SQL,
     ExportSpec,
+    judge_load_age,
     parquet_path,
     write_exports,
 )
@@ -123,3 +126,73 @@ def test_write_exports_creates_the_directory_if_it_is_missing(tmp_path: Path) ->
     write_exports(lambda _: FakeFrame(1), target, [spec])
 
     assert target.is_dir()
+
+
+# ---------------------------------------------------------------------------
+# The freshness watchdog
+# ---------------------------------------------------------------------------
+#
+# This check exists because a green export is not evidence of a fresh page, and
+# these tests exist because the check is only worth having if its boundary and
+# its timezone handling are pinned. Both are places where a silent off-by-one
+# turns the watchdog into decoration.
+
+NOW = datetime(2026, 12, 29, 6, 0, tzinfo=UTC)
+
+
+def test_an_hour_old_load_is_fresh() -> None:
+    verdict = judge_load_age(NOW - timedelta(hours=1), NOW)
+    assert verdict.is_fresh
+    assert "the pipeline is moving" in verdict.message
+
+
+def test_a_three_week_old_load_is_not_fresh() -> None:
+    """The actual failure: 04.12 data served on 28.12 while every job looked fine."""
+    verdict = judge_load_age(NOW - timedelta(days=24), NOW)
+    assert not verdict.is_fresh
+    assert verdict.age == timedelta(days=24)
+
+
+def test_the_stale_message_points_at_dbt_build_not_ingestion() -> None:
+    """The one diagnostic that was wrong for three weeks belongs in the message.
+
+    Ingestion was green on every run while gold was frozen, so a message that
+    only says "stale" sends the reader to the task that was working.
+    """
+    verdict = judge_load_age(NOW - timedelta(days=24), NOW)
+    assert "dbt_build" in verdict.message
+    assert "green while every gold model is skipped" in verdict.message
+
+
+def test_the_boundary_is_inclusive() -> None:
+    """Exactly at the limit passes; one second past it does not.
+
+    Pinned because `<` and `<=` is precisely the one-character difference that
+    took a day to find in the dbt test this watchdog now guards.
+    """
+    assert judge_load_age(NOW - MAX_LOAD_AGE, NOW).is_fresh
+    assert not judge_load_age(NOW - MAX_LOAD_AGE - timedelta(seconds=1), NOW).is_fresh
+
+
+def test_a_naive_timestamp_is_read_as_utc_not_as_local_time() -> None:
+    """Parquet may hand back a naive timestamp; it must not shift the answer.
+
+    If the naive value were read as Berlin time it would appear an hour younger
+    in winter and two in summer, which near the boundary flips the verdict.
+    """
+    aware = judge_load_age(NOW - timedelta(hours=5), NOW)
+    naive = judge_load_age((NOW - timedelta(hours=5)).replace(tzinfo=None), NOW)
+    assert naive.age == aware.age
+
+
+def test_a_naive_now_is_also_read_as_utc() -> None:
+    """Both sides get the same treatment, so no comparison crosses an offset."""
+    verdict = judge_load_age(NOW - timedelta(hours=5), NOW.replace(tzinfo=None))
+    assert verdict.age == timedelta(hours=5)
+    assert verdict.is_fresh
+
+
+def test_the_limit_is_reported_so_a_failure_explains_itself() -> None:
+    verdict = judge_load_age(NOW - timedelta(days=2), NOW, limit=timedelta(hours=12))
+    assert verdict.limit == timedelta(hours=12)
+    assert "12h limit" in verdict.message

@@ -9,19 +9,48 @@ Reads the connection from the same three environment variables dbt uses
 a credential comes from and it is never this file. Nothing is printed that could
 carry a token.
 
-In the scheduled job this script is not what runs - the notebook calls
-`write_exports` directly on the Spark session, which needs no token at all. This
-exists so the page can be developed and checked without waiting for a job.
+WHO RUNS THIS, AND WHY THAT CHANGED
+-----------------------------------
+The hourly Databricks job does not run this script - its notebook calls
+`write_exports` directly on the Spark session, which needs no token at all. But
+that path writes into the warehouse, not into this repository, and the three
+Parquet files the page reads are committed here. So for most of this project's
+life nothing refreshed them except a human remembering to run this command.
+Nobody remembered between 04.12.2026 and 28.12.2026, and the published page
+described a three-week-old market while every job dashboard looked healthy.
+
+This script is now what .github/workflows/refresh-dashboard.yml runs daily, and
+it is the only thing that puts fresh data in front of a reader. It is no longer
+a convenience for local development.
+
+A WARNING FROM THE WINDOWS SHELL
+---------------------------------
+Run from Git Bash, MSYS path conversion rewrites any environment variable whose
+value starts with `/`, so DATABRICKS_HTTP_PATH arrives as
+`C:/Program Files/Git/sql/1.0/warehouses/...` and every request 404s behind a
+generic `RequestError`. Six hours went into diagnosing that as an expired token,
+a wrong path, a sleeping warehouse and "it is just flaky". Before running here:
+
+    export MSYS_NO_PATHCONV=1 MSYS2_ENV_CONV_EXCL="DATABRICKS_HTTP_PATH"
+
+Linux runners, and therefore the workflow, are unaffected.
+
+EXIT CODES
+----------
+0  exported, and the gold layer behind it is still moving
+1  a required environment variable is missing; nothing ran
+2  the export succeeded but describes a frozen warehouse - see judge_load_age
 """
 
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 from databricks import sql
 
-from energy_lakehouse.export import EXPORTS, write_exports
+from energy_lakehouse.export import EXPORTS, judge_load_age, parquet_path, write_exports
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data" / "dashboard"
@@ -56,7 +85,32 @@ def main() -> int:
         rows = written[spec.name]
         print(f"  {spec.name + '.parquet':24} {rows:>6,} rows   expected {spec.expect_rows}")
     print(f"\nwritten to {DATA_DIR}")
-    return 0
+
+    # Read the freshness back out of the file that was just written, rather
+    # than off the frame still in memory. Two things get checked for the price
+    # of one: that the Parquet is actually readable by the same stack the page
+    # uses, and what period it describes. A file that cannot be read back is a
+    # file the dashboard cannot read either, and finding that out here beats
+    # finding it out from a blank page.
+    meta = pd.read_parquet(parquet_path(DATA_DIR, "meta"))
+    loaded_at = pd.Timestamp(meta.loc[0, "exported_from_load_at"]).to_pydatetime()
+    verdict = judge_load_age(loaded_at, datetime.now(UTC))
+
+    print()
+    print(f"  window        {meta.loc[0, 'window_start']} -> {meta.loc[0, 'window_end']}")
+    print(
+        f"  charted       {int(meta.loc[0, 'charted_hours']):,} hours "
+        f"of {int(meta.loc[0, 'window_hours']):,} in the window"
+    )
+    print(f"  gold loaded   {loaded_at:%Y-%m-%d %H:%M} UTC")
+    print()
+    print(f"{'OK   ' if verdict.is_fresh else 'STALE'} {verdict.message}")
+
+    # Deliberately AFTER the files are written, not before. A stale export is
+    # still the best data there is, and refusing to write it would leave the
+    # page on something older still. The non-zero exit is the alarm; the files
+    # are the fallback.
+    return 0 if verdict.is_fresh else 2
 
 
 if __name__ == "__main__":

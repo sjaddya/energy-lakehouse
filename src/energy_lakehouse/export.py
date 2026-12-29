@@ -49,6 +49,7 @@ paragraph exists to warn about, committed in the docstring warning about it.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -187,3 +188,92 @@ def write_exports(
         frame.to_parquet(parquet_path(directory, spec.name), index=False)
         written[spec.name] = len(frame)
     return written
+
+
+# ---------------------------------------------------------------------------
+# The watchdog on the refresh itself
+# ---------------------------------------------------------------------------
+#
+# A scheduled export that succeeds is not the same thing as a fresh page. The
+# export reads whatever the gold layer currently holds; if gold stopped
+# rebuilding, the export happily writes three well-formed Parquet files
+# describing a frozen market and the workflow goes green. That is how this
+# project already failed once, for twenty-four days.
+#
+# WHY `exported_from_load_at` IS THE SIGNAL, AND NOT THE OBVIOUS ONES
+#
+# Between 04.12.2026 and 28.12.2026 the dashboard described a three-week-old
+# market. Ingestion was not the problem: the `bronze_smard` task was green on
+# every single run in that window, so any watchdog pointed at the bronze layer,
+# at the job's overall status, or at the SMARD API would have reported perfect
+# health. What was broken was `dbt_build` - one failing data test, and because
+# `dbt build` runs tests before downstream models, every gold model was SKIPped.
+# Gold froze while everything upstream of it kept working.
+#
+# `META_SQL` takes `max(fetched_at)` FROM the gold table. That is the whole
+# trick: the timestamp is read out of the thing being watched. When gold stops
+# rebuilding, the newest `fetched_at` inside it stops advancing, so the value
+# goes stale at exactly the moment the page does - no earlier, no later, and
+# regardless of which upstream task is or is not green. A clock kept in the room
+# you are checking.
+#
+# Threshold: gold rebuilds hourly, so in health this age is one or two hours.
+# Twenty-four is roughly twenty times the normal value - loose enough that a
+# handful of failed hourly runs does not send an email, tight enough that total
+# failure surfaces the next morning instead of three weeks later.
+MAX_LOAD_AGE = timedelta(hours=24)
+
+
+@dataclass(frozen=True)
+class FreshnessVerdict:
+    """Whether the gold layer behind an export is still moving.
+
+    Carries the numbers as well as the answer so the caller can print what it
+    saw rather than only that something was wrong. A watchdog that says "stale"
+    and nothing else is a watchdog you end up debugging by hand.
+    """
+
+    is_fresh: bool
+    age: timedelta
+    limit: timedelta
+    message: str
+
+
+def judge_load_age(
+    loaded_at: datetime,
+    now: datetime,
+    limit: timedelta = MAX_LOAD_AGE,
+) -> FreshnessVerdict:
+    """Compare an export's `exported_from_load_at` against the time it ran.
+
+    `loaded_at` comes back from Parquet, and whether it arrives timezone-aware
+    depends on the pyarrow version and on how the warehouse typed the column -
+    which is not a thing to leave to chance in a check whose entire job is to
+    be trustworthy. A naive value is therefore read as UTC, because that is
+    what the warehouse stores and what `TIMEZONE: UTC` in profiles.yml pins;
+    the same assumption is applied to `now`, so the two can never be compared
+    across a silent offset. Berlin local time never enters this function.
+    """
+    if loaded_at.tzinfo is None:
+        loaded_at = loaded_at.replace(tzinfo=UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+
+    age = now - loaded_at
+    hours = age.total_seconds() / 3600
+    is_fresh = age <= limit
+
+    if is_fresh:
+        message = (
+            f"gold last loaded {hours:.1f}h ago "
+            f"(limit {limit.total_seconds() / 3600:.0f}h) - the pipeline is moving"
+        )
+    else:
+        message = (
+            f"gold last loaded {hours:.1f}h ago, over the "
+            f"{limit.total_seconds() / 3600:.0f}h limit. The export succeeded but it "
+            f"describes a frozen warehouse: something upstream stopped rebuilding the "
+            f"gold layer. Check the dbt_build task, not the ingestion task - ingestion "
+            f"can be green while every gold model is skipped."
+        )
+    return FreshnessVerdict(is_fresh=is_fresh, age=age, limit=limit, message=message)
