@@ -139,3 +139,58 @@ vars:
   # against bronze rather than against the clock, so it was assertable from the
   # start and has always run at the default error severity.
   clock_freshness_severity: error
+
+  # How far one series may fall behind the median of its twelve siblings before
+  # it is called stalled. One full publication day. Deliberately NOT fitted to
+  # the one outage that prompted the test - see the long note in
+  # tests/no_series_has_fallen_behind_its_siblings.sql, which also explains why
+  # the comparison is against the median rather than the clock or the maximum.
+  max_series_lag_hours: 24
+
+  # Severity for the two tests that assert the SOURCE published a complete
+  # picture: every_day_holds_one_row_per_series_per_hour and
+  # no_series_has_fallen_behind_its_siblings.
+  #
+  # `warn`, and this is the one place in the suite where that is the considered
+  # answer rather than a deferral. The reasoning is specific to what failing
+  # costs HERE, and does not transfer to the clock-freshness tests above.
+  #
+  # `dbt build` runs a model's tests before the models downstream of it, so one
+  # failing test on power_hourly SKIPs every gold model. On 28.12.2026 that is
+  # exactly what happened: a single failing day took out all four gold tables,
+  # the export then had nothing new to read, and the published page sat on
+  # three-week-old data. The test was right and the outcome was a worse page.
+  #
+  # Now look at what the condition actually means. gold/hourly_market.sql already
+  # models it: `mix_is_complete` is true only when every named renewable AND
+  # conventional series was realised for that hour, and dashboard_hours draws its
+  # window from `max(CASE WHEN mix_is_complete THEN date_berlin END)`. So when
+  # SMARD stops publishing three of thirteen series, a rebuilt gold layer
+  # produces a page that is SMALLER and still correct - it simply stops at the
+  # last complete day and says so.
+  #
+  # Measured, not argued. A full build on 29.12.2026 with wind and solar absent
+  # since 27.12: PASS=65 WARN=2 ERROR=0 SKIP=0, all four gold models created,
+  # and an export describing 2,132 hours over a window ending 27.12 - against
+  # 2,137 hours ending 26.12 from the frozen layer it replaced. Five hours
+  # fewer and one day further forward. Shorter and more current; at no point
+  # wrong. The same build under the old severity was PASS=44 ERROR=1 SKIP=21
+  # with no gold model built at all.
+  #
+  # So erroring destroys more than the condition it reports. It withholds the
+  # honest shorter page in order to complain that the page is shorter. Warning
+  # keeps the record - store_failures writes the offending rows to a table in
+  # monitoring, named after the test - while letting gold rebuild.
+  #
+  # What this costs, stated plainly: an upstream outage no longer sends an
+  # email. That is a real loss and it is covered elsewhere rather than accepted.
+  # The daily refresh workflow fails on a gold layer that has stopped advancing
+  # (see judge_load_age in src/energy_lakehouse/export.py), the two
+  # clock-freshness tests still error, and `every_named_series_has_realised_data`
+  # - a series the project NAMES and never loaded, which is a fault in this
+  # repository rather than at the source - stays a hard error on purpose.
+  #
+  # The difference from clock_freshness_severity in one line: those two tests
+  # fail when the page would be WRONG. These two fail when the page would be
+  # SHORT. Only the first deserves to stop a build.
+  source_completeness_severity: warn

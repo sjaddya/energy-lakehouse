@@ -35,6 +35,8 @@ SQL_ONLY = {
     "max_power_lag_hours",
     "max_weather_age_hours",
     "clock_freshness_severity",
+    "max_series_lag_hours",
+    "source_completeness_severity",
 }
 
 
@@ -84,7 +86,7 @@ def test_the_recent_window_fits_inside_the_headline_window() -> None:
 
 
 def test_the_freshness_thresholds_are_positive_whole_hours() -> None:
-    for name in ("max_power_lag_hours", "max_weather_age_hours"):
+    for name in ("max_power_lag_hours", "max_weather_age_hours", "max_series_lag_hours"):
         value = dbt_vars()[name]
         assert isinstance(value, int), name
         assert value >= 1, name
@@ -96,6 +98,27 @@ def test_the_clock_freshness_severity_is_one_dbt_accepts() -> None:
     # would quietly treat an unknown severity as its default, and the two tests
     # would start erroring months before the pipeline is scheduled to pass them.
     assert dbt_vars()["clock_freshness_severity"] in {"warn", "error"}
+
+
+def test_the_source_completeness_severity_is_one_dbt_accepts() -> None:
+    # Same trap as above, and it matters more here, because this one is
+    # deliberately `warn`. A typo would be read by dbt as its default severity -
+    # error - which is precisely the behaviour this variable exists to turn off,
+    # and the symptom would be the whole gold layer being skipped again the next
+    # time a series goes quiet upstream. Silent reversion to the thing you fixed
+    # is the worst shape a configuration bug can take.
+    assert dbt_vars()["source_completeness_severity"] in {"warn", "error"}
+
+
+def test_a_series_must_miss_at_least_a_whole_publication_day_to_count_as_stalled() -> None:
+    # The threshold is a publication day, not a number read off the outage that
+    # prompted it. Pinned at a floor of 24 rather than at exactly 24 so it can be
+    # loosened on evidence, and never tightened into the noise: eleven of the
+    # thirteen series publish at the identical hour, so a threshold below a day
+    # would be measuring SMARD's release jitter instead of a missed release.
+    lag = dbt_vars()["max_series_lag_hours"]
+    assert isinstance(lag, int)
+    assert lag >= 24
 
 
 def test_the_station_coverage_threshold_is_a_share_not_a_count() -> None:

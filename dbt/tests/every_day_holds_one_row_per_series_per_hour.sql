@@ -1,3 +1,22 @@
+{{ config(severity = var('source_completeness_severity')) }}
+
+-- Severity note, added 29.12.2026. This test was a hard error, and a hard error
+-- on this test SKIPs every gold model, which on 28.12.2026 froze the published
+-- page on three-week-old data while the test itself was entirely correct. It now
+-- warns. The full argument is on `source_completeness_severity` in
+-- dbt_project.yml; the short version is that the gold layer already models an
+-- incomplete mix, so this condition makes the page shorter rather than wrong,
+-- and erroring withholds the honest shorter page in order to report that it is
+-- short. The failing rows are still kept: store_failures writes them to a table
+-- in `monitoring` named after this test.
+--
+-- The one-character `<` below was the previous attempt at the same problem and
+-- was only ever half of it. It stops the test asserting TODAY, which is right,
+-- and bought exactly one day: at midnight the incomplete day became yesterday
+-- and the test failed again. Excluding today cannot fix a day that is
+-- permanently short, and three series stopping upstream makes every day
+-- permanently short. Severity is the part that was missing.
+
 -- Section 5: "expected row count per day".
 --
 -- The expected count is not a number that can be written down. It is
