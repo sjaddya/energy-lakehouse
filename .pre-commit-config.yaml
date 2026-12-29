@@ -5,7 +5,10 @@ repos:
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
-      - id: check-yaml
+      # check-yaml is NOT listed here. Its generated launcher is blocked by
+      # Windows Smart App Control on the machine this repository is developed
+      # on, so it can never pass; the equivalent check runs as a local hook at
+      # the bottom of this file instead. See scripts/check_yaml.py.
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=1000"]
@@ -31,3 +34,15 @@ repos:
     rev: 0.11.8
     hooks:
       - id: uv-lock
+
+  - repo: local
+    hooks:
+      # Same check as pre-commit-hooks' check-yaml, reached through `python -m`
+      # rather than through a generated .exe launcher. `language: system` runs
+      # it in the project's own environment, where PyYAML is already present as
+      # a dbt dependency, so this adds no install step.
+      - id: check-yaml-local
+        name: check yaml (local, launcher-free)
+        language: system
+        entry: uv run python scripts/check_yaml.py
+        files: \.ya?ml$
