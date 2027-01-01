@@ -6,7 +6,7 @@
 streamlit==1.68.0
 altair==6.3.0
 pandas==3.1.1
-pyarrow==26.0.1
+pyarrow==27.0.0
 
 # The page localises Berlin wall-clock timestamps itself, so it needs a zoneinfo
 # database rather than whatever the host image happens to carry.
